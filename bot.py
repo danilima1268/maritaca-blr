@@ -494,4 +494,269 @@ async def scrim(interaction: discord.Interaction):
     name="add",
     description="Adiciona ou substitui um jogador em uma posição da scrim ativa",
 )
-@
+@app_commands.describe(
+    jogador="Membro do servidor que será escalado",
+    posicao="Posição na escalação (CF, RW, LW, CM ou GK)",
+)
+@app_commands.choices(
+    posicao=[
+        app_commands.Choice(name="CF", value="CF"),
+        app_commands.Choice(name="RW", value="RW"),
+        app_commands.Choice(name="LW", value="LW"),
+        app_commands.Choice(name="CM", value="CM"),
+        app_commands.Choice(name="GK", value="GK"),
+    ]
+)
+async def add(
+    interaction: discord.Interaction,
+    jogador: discord.Member,
+    posicao: app_commands.Choice[str],
+):
+  view = scrim_ativa.get("view")
+  msg = scrim_ativa.get("mensagem")
+
+  if not view or view.cancelada or not msg:
+    await interaction.response.send_message(
+        "❌ Não há nenhuma scrim aberta! Use `/scrim` para criar uma escalação primeiro.",
+        ephemeral=True,
+    )
+    return
+
+  pos_escolhida = posicao.value
+  nome_jogador = jogador.display_name
+
+  pos_anterior = view.encontrar_posicao_do_usuario(nome_jogador)
+  if pos_anterior is not None:
+    view.vagas[pos_anterior] = {"nome": None, "estilo": None}
+
+  view.vagas[pos_escolhida] = {"nome": nome_jogador, "estilo": None}
+
+  try:
+    await msg.edit(content=view.gerar_mensagem(), view=view)
+    await interaction.response.send_message(
+        f"✅ **{nome_jogador}** foi colocado como **{pos_escolhida}** na escalação!",
+        ephemeral=True,
+    )
+  except discord.HTTPException:
+    scrim_ativa["view"] = None
+    scrim_ativa["mensagem"] = None
+    await interaction.response.send_message(
+        "❌ A mensagem da scrim não existe mais. Abra uma nova com `/scrim`.",
+        ephemeral=True,
+    )
+
+
+@bot.tree.command(
+    name="remove",
+    description="Remove um jogador da escalação de scrim ativa",
+)
+@app_commands.describe(
+    posicao="Posição que você quer esvaziar",
+    jogador="Ou escolha o jogador do servidor que deseja remover",
+)
+@app_commands.choices(
+    posicao=[
+        app_commands.Choice(name="CF", value="CF"),
+        app_commands.Choice(name="RW", value="RW"),
+        app_commands.Choice(name="LW", value="LW"),
+        app_commands.Choice(name="CM", value="CM"),
+        app_commands.Choice(name="GK", value="GK"),
+    ]
+)
+async def remove(
+    interaction: discord.Interaction,
+    posicao: app_commands.Choice[str] = None,
+    jogador: discord.Member = None,
+):
+  view = scrim_ativa.get("view")
+  msg = scrim_ativa.get("mensagem")
+
+  if not view or view.cancelada or not msg:
+    await interaction.response.send_message(
+        "❌ Não há nenhuma scrim aberta! Use `/scrim` para criar uma escalação primeiro.",
+        ephemeral=True,
+    )
+    return
+
+  if not view.tem_alguem_escalado():
+    await interaction.response.send_message(
+        "⚠️ A escalação está vazia! Não há ninguém para remover.",
+        ephemeral=True,
+    )
+    return
+
+  if not posicao and not jogador:
+    await interaction.response.send_message(
+        "⚠️ Escolha uma **posição** ou um **jogador** para remover.",
+        ephemeral=True,
+    )
+    return
+
+  pos_alvo = None
+  nome_removido = None
+
+  if posicao:
+    pos_alvo = posicao.value
+    nome_removido = view.vagas[pos_alvo]["nome"]
+    if not nome_removido:
+      await interaction.response.send_message(
+          f"⚠️ A posição **{pos_alvo}** já está vazia.",
+          ephemeral=True,
+      )
+      return
+  elif jogador:
+    nome_alvo = jogador.display_name
+    pos_alvo = view.encontrar_posicao_do_usuario(nome_alvo)
+    if not pos_alvo:
+      await interaction.response.send_message(
+          f"⚠️ **{nome_alvo}** não está na escalação atual.",
+          ephemeral=True,
+      )
+      return
+    nome_removido = nome_alvo
+
+  view.vagas[pos_alvo] = {"nome": None, "estilo": None}
+
+  try:
+    await msg.edit(content=view.gerar_mensagem(), view=view)
+    await interaction.response.send_message(
+        f"✅ **{nome_removido}** foi removido da posição **{pos_alvo}**.",
+        ephemeral=True,
+    )
+  except discord.HTTPException:
+    scrim_ativa["view"] = None
+    scrim_ativa["mensagem"] = None
+    await interaction.response.send_message(
+        "❌ A mensagem da scrim não existe mais. Abra uma nova com `/scrim`.",
+        ephemeral=True,
+    )
+
+
+@bot.tree.command(
+    name="cancel_scrim",
+    description="Cancela a escalação de scrim ativa",
+)
+async def cancel_scrim(interaction: discord.Interaction):
+  view = scrim_ativa.get("view")
+  msg = scrim_ativa.get("mensagem")
+
+  if not view or view.cancelada:
+    await interaction.response.send_message(
+        "⚠️ Não há nenhuma scrim ativa no momento.",
+        ephemeral=True,
+    )
+    return
+
+  view.encerrar()
+
+  if msg:
+    try:
+      await msg.delete()
+    except discord.HTTPException:
+      pass
+
+  scrim_ativa["view"] = None
+  scrim_ativa["mensagem"] = None
+
+  await interaction.response.send_message("🚫 **A scrim foi cancelada.**")
+
+
+@bot.tree.command(
+    name="tryout",
+    description="Envia duas mensagens de escalação (Time A e Time B) com posições e estilos",
+)
+async def tryout(interaction: discord.Interaction):
+  estado = TryoutEstado()
+  view_a = TryoutTimeView(estado, "A")
+  view_b = TryoutTimeView(estado, "B")
+
+  await interaction.response.send_message(
+      estado.gerar_texto_time("A"), view=view_a
+  )
+  msg_a = await interaction.original_response()
+  msg_b = await interaction.followup.send(
+      estado.gerar_texto_time("B"), view=view_b, wait=True
+  )
+
+  tryout_ativo["estado"] = estado
+  tryout_ativo["msg_a"] = msg_a
+  tryout_ativo["msg_b"] = msg_b
+  tryout_ativo["view_a"] = view_a
+  tryout_ativo["view_b"] = view_b
+
+
+@bot.tree.command(
+    name="cancel_tryout",
+    description="Cancela o tryout ativo e apaga as escalações dos Times A e B",
+)
+async def cancel_tryout(interaction: discord.Interaction):
+  estado = tryout_ativo.get("estado")
+  msg_a = tryout_ativo.get("msg_a")
+  msg_b = tryout_ativo.get("msg_b")
+  view_a = tryout_ativo.get("view_a")
+  view_b = tryout_ativo.get("view_b")
+
+  if not estado or estado.cancelado:
+    await interaction.response.send_message(
+        "⚠️ Não há nenhum tryout ativo no momento.",
+        ephemeral=True,
+    )
+    return
+
+  estado.cancelado = True
+  if view_a:
+    view_a.encerrar()
+  if view_b:
+    view_b.encerrar()
+
+  for msg in (msg_a, msg_b):
+    if msg:
+      try:
+        await msg.delete()
+      except discord.HTTPException:
+        pass
+
+  tryout_ativo["estado"] = None
+  tryout_ativo["msg_a"] = None
+  tryout_ativo["msg_b"] = None
+  tryout_ativo["view_a"] = None
+  tryout_ativo["view_b"] = None
+
+  await interaction.response.send_message("🚫 **O tryout foi cancelado.**")
+
+
+@bot.tree.command(
+    name="teste",
+    description="Cria um resultado de teste com jogador, avaliador, resultado e ranking",
+)
+@app_commands.describe(
+    jogador="Selecione o jogador",
+    avaliador="Selecione o avaliador",
+    resultado="Aprovado ou Reprovado",
+    ranking="Marque o cargo do ranking",
+)
+@app_commands.choices(
+    resultado=[
+        app_commands.Choice(name="APROVADO", value="APROVADO"),
+        app_commands.Choice(name="REPROVADO", value="REPROVADO"),
+    ]
+)
+async def teste(
+    interaction: discord.Interaction,
+    jogador: discord.Member,
+    avaliador: discord.Member,
+    resultado: app_commands.Choice[str],
+    ranking: discord.Role,
+):
+  status = resultado.value
+  emoji = "🥳" if status == "APROVADO" else "❌"
+
+  texto = (
+      "----------------------------------------------------\n"
+      "***RESULTADO DE TESTE***\n"
+      "----------------------------------------------------\n"
+      f"➜ 👤 JOGADOR: {jogador.mention}\n"
+      f"➜ 🎯 AVALIADOR: {avaliador.mention}\n\n"
+      f"➤ 🃏 RESULTADO: {status}{emoji}\n"
+      f"➤ ⭐ RANKING: {ranking.mention}"
+  )
