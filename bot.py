@@ -2,7 +2,6 @@ import os
 from threading import Thread
 from flask import Flask
 import discord
-from discord import app_commands
 from discord.ext import commands
 
 app = Flask("")
@@ -10,7 +9,7 @@ app = Flask("")
 
 @app.route("/")
 def home():
-  return "Bot online e a funcionar!"
+  return "Bot do Blue Lock Rivals online!"
 
 
 def run():
@@ -27,473 +26,200 @@ def keep_alive():
 intents = discord.Intents.default()
 intents.message_content = True
 intents.members = True
-intents.presences = True
 
 bot = commands.Bot(command_prefix="!", intents=intents)
-ultimo_painel = None
 
 
 @bot.event
 async def on_ready():
-  print(f"Bot ligado com sucesso como {bot.user}")
+  print(f"Bot online como {bot.user}")
   try:
     synced = await bot.tree.sync()
-    print(f"Sincronizados {len(synced)} comandos de barra com sucesso.")
+    print(f"{len(synced)} comandos sincronizados.")
   except Exception as e:
-    print(f"Erro ao sincronizar comandos: {e}")
+    print(f"Erro ao sincronizar: {e}")
 
 
-class EscalacaoView(discord.ui.View):
+class EstiloModal(discord.ui.Modal, title="Escolher Estilo — Blue Lock Rivals"):
+  estilo_input = discord.ui.TextInput(
+      label="Qual personagem / estilo você vai usar?",
+      placeholder="Ex: Isagi, Rin, Nagi, Shidou, Barou...",
+      required=True,
+      max_length=40,
+  )
 
-  def __init__(
-      self,
-      cf="Vaga Disponível",
-      lw="Vaga Disponível",
-      rw="Vaga Disponível",
-      cm="Vaga Disponível",
-      gk="Vaga Disponível",
-  ):
+  def __init__(self, view, posicao: str):
+    super().__init__()
+    self.scrim_view = view
+    self.posicao = posicao
+
+  async def on_submit(self, interaction: discord.Interaction):
+    estilo = self.estilo_input.value.strip()
+    user_nome = interaction.user.display_name
+
+    # Garante que o usuário ainda ocupa a posição
+    ocupante = self.scrim_view.vagas.get(self.posicao)
+    if not ocupante or ocupante["nome"] != user_nome:
+      await interaction.response.send_message(
+          "❌ Você não ocupa mais essa posição para definir o estilo.",
+          ephemeral=True,
+      )
+      return
+
+    ocupante["estilo"] = estilo
+    await interaction.response.edit_message(
+        content=self.scrim_view.gerar_mensagem(), view=self.scrim_view
+    )
+
+
+class ScrimView(discord.ui.View):
+
+  def __init__(self):
     super().__init__(timeout=None)
-    self.vagas = {"CF": cf, "LW": lw, "RW": rw, "CM": cm, "GK": gk}
+    # Cada posição guarda {"nome": str | None, "estilo": str | None}
+    self.vagas = {
+        "CF": {"nome": None, "estilo": None},
+        "RW": {"nome": None, "estilo": None},
+        "LW": {"nome": None, "estilo": None},
+        "CM": {"nome": None, "estilo": None},
+        "GK": {"nome": None, "estilo": None},
+    }
+
+  def formatar_vaga(self, dados: dict) -> str:
+    if not dados["nome"]:
+      return "Vaga Disponível"
+    if dados["estilo"]:
+      return f"{dados['nome']} — **{dados['estilo']}**"
+    return dados["nome"]
 
   def gerar_mensagem(self):
     return (
-        "⚽ **ESCALAÇÃO - BLUE LOCK RIVALS** ⚽\n\n"
-        "Clique no botão correspondente para garantir a sua posição:\n\n"
-        f"🔸 **CF**: {self.vagas['CF']}\n"
-        f"🔸 **LW**: {self.vagas['LW']}\n"
-        f"🔸 **RW**: {self.vagas['RW']}\n"
-        f"🔸 **CM**: {self.vagas['CM']}\n"
-        f"🔸 **GK**: {self.vagas['GK']}"
+        "⚽ **ESCALAÇÃO SCRIM — BLUE LOCK RIVALS** ⚽\n\n"
+        f"🔸 **CF:** {self.formatar_vaga(self.vagas['CF'])}\n"
+        f"🔸 **RW:** {self.formatar_vaga(self.vagas['RW'])}\n"
+        f"🔸 **LW:** {self.formatar_vaga(self.vagas['LW'])}\n"
+        f"🔸 **CM:** {self.formatar_vaga(self.vagas['CM'])}\n"
+        f"🔸 **GK:** {self.formatar_vaga(self.vagas['GK'])}"
     )
+
+  def encontrar_posicao_do_usuario(self, user_nome: str) -> str | None:
+    for pos, dados in self.vagas.items():
+      if dados["nome"] == user_nome:
+        return pos
+    return None
 
   async def processar_clique(
       self, interaction: discord.Interaction, posicao: str
   ):
     user_nome = interaction.user.display_name
-    for pos, ocupante in self.vagas.items():
-      if ocupante == user_nome:
-        self.vagas[pos] = "Vaga Disponível"
+    vaga_alvo = self.vagas[posicao]
+    posicao_atual_user = self.encontrar_posicao_do_usuario(user_nome)
 
-    if self.vagas[posicao] == "Vaga Disponível":
-      self.vagas[posicao] = user_nome
+    # Se clicou na própria posição, sai da vaga
+    if vaga_alvo["nome"] == user_nome:
+      self.vagas[posicao] = {"nome": None, "estilo": None}
       await interaction.response.edit_message(
           content=self.gerar_mensagem(), view=self
       )
-    elif self.vagas[posicao] == user_nome:
-      self.vagas[posicao] = "Vaga Disponível"
-      await interaction.response.edit_message(
-          content=self.gerar_mensagem(), view=self
-      )
-    else:
+      return
+
+    # Se a posição está ocupada por outra pessoa, bloqueia sem tirar a vaga atual
+    if vaga_alvo["nome"] is not None:
       await interaction.response.send_message(
-          f"Esta posição já está ocupada por {self.vagas[posicao]}!",
+          f"❌ A posição **{posicao}** já está ocupada por"
+          f" **{vaga_alvo['nome']}**!",
           ephemeral=True,
       )
+      return
+
+    # Se a posição está livre, libera a anterior do usuário (se existir) e entra na nova
+    if posicao_atual_user is not None:
+      self.vagas[posicao_atual_user] = {"nome": None, "estilo": None}
+
+    self.vagas[posicao] = {"nome": user_nome, "estilo": None}
+    await interaction.response.edit_message(
+        content=self.gerar_mensagem(), view=self
+    )
 
   @discord.ui.button(
-      label="CF", style=discord.ButtonStyle.green, custom_id="pos_cf"
+      label="CF", style=discord.ButtonStyle.green, custom_id="scrim_cf", row=0
   )
-  async def cf_button(
+  async def cf_btn(
       self, interaction: discord.Interaction, button: discord.ui.Button
   ):
     await self.processar_clique(interaction, "CF")
 
   @discord.ui.button(
-      label="LW", style=discord.ButtonStyle.blurple, custom_id="pos_lw"
+      label="RW", style=discord.ButtonStyle.blurple, custom_id="scrim_rw", row=0
   )
-  async def lw_button(
-      self, interaction: discord.Interaction, button: discord.ui.Button
-  ):
-    await self.processar_clique(interaction, "LW")
-
-  @discord.ui.button(
-      label="RW", style=discord.ButtonStyle.blurple, custom_id="pos_rw"
-  )
-  async def rw_button(
+  async def rw_btn(
       self, interaction: discord.Interaction, button: discord.ui.Button
   ):
     await self.processar_clique(interaction, "RW")
 
   @discord.ui.button(
-      label="CM", style=discord.ButtonStyle.blurple, custom_id="pos_cm"
+      label="LW", style=discord.ButtonStyle.blurple, custom_id="scrim_lw", row=0
   )
-  async def cm_button(
+  async def lw_btn(
+      self, interaction: discord.Interaction, button: discord.ui.Button
+  ):
+    await self.processar_clique(interaction, "LW")
+
+  @discord.ui.button(
+      label="CM", style=discord.ButtonStyle.blurple, custom_id="scrim_cm", row=0
+  )
+  async def cm_btn(
       self, interaction: discord.Interaction, button: discord.ui.Button
   ):
     await self.processar_clique(interaction, "CM")
 
   @discord.ui.button(
-      label="GK", style=discord.ButtonStyle.red, custom_id="pos_gk"
+      label="GK", style=discord.ButtonStyle.red, custom_id="scrim_gk", row=0
   )
-  async def gk_button(
+  async def gk_btn(
       self, interaction: discord.Interaction, button: discord.ui.Button
   ):
     await self.processar_clique(interaction, "GK")
 
-
-class TryoutTimeAView(discord.ui.View):
-
-  def __init__(self, tryout_manager):
-    super().__init__(timeout=None)
-    self.manager = tryout_manager
-
   @discord.ui.button(
-      label="CF", style=discord.ButtonStyle.green, custom_id="try_a_cf"
+      label="Escolher Estilo",
+      style=discord.ButtonStyle.secondary,
+      custom_id="scrim_estilo",
+      row=1,
   )
-  async def a_cf(
+  async def escolher_estilo_btn(
       self, interaction: discord.Interaction, button: discord.ui.Button
-  ):
-    await self.manager.processar_tryout(interaction, "A", "CF")
-
-  @discord.ui.button(
-      label="LW", style=discord.ButtonStyle.blurple, custom_id="try_a_lw"
-  )
-  async def a_lw(
-      self, interaction: discord.Interaction, button: discord.ui.Button
-  ):
-    await self.manager.processar_tryout(interaction, "A", "LW")
-
-  @discord.ui.button(
-      label="RW", style=discord.ButtonStyle.blurple, custom_id="try_a_rw"
-  )
-  async def a_rw(
-      self, interaction: discord.Interaction, button: discord.ui.Button
-  ):
-    await self.manager.processar_tryout(interaction, "A", "RW")
-
-  @discord.ui.button(
-      label="CM", style=discord.ButtonStyle.blurple, custom_id="try_a_cm"
-  )
-  async def a_cm(
-      self, interaction: discord.Interaction, button: discord.ui.Button
-  ):
-    await self.manager.processar_tryout(interaction, "A", "CM")
-
-  @discord.ui.button(
-      label="GK", style=discord.ButtonStyle.red, custom_id="try_a_gk"
-  )
-  async def a_gk(
-      self, interaction: discord.Interaction, button: discord.ui.Button
-  ):
-    await self.manager.processar_tryout(interaction, "A", "GK")
-
-
-class TryoutTimeBView(discord.ui.View):
-
-  def __init__(self, tryout_manager):
-    super().__init__(timeout=None)
-    self.manager = tryout_manager
-
-  @discord.ui.button(
-      label="CF", style=discord.ButtonStyle.green, custom_id="try_b_cf"
-  )
-  async def b_cf(
-      self, interaction: discord.Interaction, button: discord.ui.Button
-  ):
-    await self.manager.processar_tryout(interaction, "B", "CF")
-
-  @discord.ui.button(
-      label="LW", style=discord.ButtonStyle.blurple, custom_id="try_b_lw"
-  )
-  async def b_lw(
-      self, interaction: discord.Interaction, button: discord.ui.Button
-  ):
-    await self.manager.processar_tryout(interaction, "B", "LW")
-
-  @discord.ui.button(
-      label="RW", style=discord.ButtonStyle.blurple, custom_id="try_b_rw"
-  )
-  async def b_rw(
-      self, interaction: discord.Interaction, button: discord.ui.Button
-  ):
-    await self.manager.processar_tryout(interaction, "B", "RW")
-
-  @discord.ui.button(
-      label="CM", style=discord.ButtonStyle.blurple, custom_id="try_b_cm"
-  )
-  async def b_cm(
-      self, interaction: discord.Interaction, button: discord.ui.Button
-  ):
-    await self.manager.processar_tryout(interaction, "B", "CM")
-
-  @discord.ui.button(
-      label="GK", style=discord.ButtonStyle.red, custom_id="try_b_gk"
-  )
-  async def b_gk(
-      self, interaction: discord.Interaction, button: discord.ui.Button
-  ):
-    await self.manager.processar_tryout(interaction, "B", "GK")
-
-
-class TryoutManager:
-
-  def __init__(self):
-    self.time_a = {
-        "CF": "Vaga Disponível",
-        "LW": "Vaga Disponível",
-        "RW": "Vaga Disponível",
-        "CM": "Vaga Disponível",
-        "GK": "Vaga Disponível",
-    }
-    self.time_b = {
-        "CF": "Vaga Disponível",
-        "LW": "Vaga Disponível",
-        "RW": "Vaga Disponível",
-        "CM": "Vaga Disponível",
-        "GK": "Vaga Disponível",
-    }
-    self.msg_a = None
-    self.msg_b = None
-
-  def gerar_texto_a(self):
-    return (
-        "⚔️ **TRYOUT — TIME A** ⚔️\n"
-        f"🔸 **CF:** {self.time_a['CF']}\n"
-        f"🔸 **LW:** {self.time_a['LW']}\n"
-        f"🔸 **RW:** {self.time_a['RW']}\n"
-        f"🔸 **CM:** {self.time_a['CM']}\n"
-        f"🔸 **GK:** {self.time_a['GK']}"
-    )
-
-  def gerar_texto_b(self):
-    return (
-        "⚔️ **TRYOUT — TIME B** ⚔️\n"
-        f"🔸 **CF:** {self.time_b['CF']}\n"
-        f"🔸 **LW:** {self.time_b['LW']}\n"
-        f"🔸 **RW:** {self.time_b['RW']}\n"
-        f"🔸 **CM:** {self.time_b['CM']}\n"
-        f"🔸 **GK:** {self.time_b['GK']}"
-    )
-
-  async def processar_tryout(
-      self, interaction: discord.Interaction, time_alvo: str, posicao: str
   ):
     user_nome = interaction.user.display_name
-    for pos in self.time_a:
-      if self.time_a[pos] == user_nome:
-        self.time_a[pos] = "Vaga Disponível"
-    for pos in self.time_b:
-      if self.time_b[pos] == user_nome:
-        self.time_b[pos] = "Vaga Disponível"
+    posicao = self.encontrar_posicao_do_usuario(user_nome)
 
-    alvo_dict = self.time_a if time_alvo == "A" else self.time_b
-    if alvo_dict[posicao] == "Vaga Disponível":
-      alvo_dict[posicao] = user_nome
-      if self.msg_a:
-        await self.msg_a.edit(
-            content=self.gerar_texto_a(),
-            view=TryoutTimeAView(self),
-        )
-      if self.msg_b:
-        await self.msg_b.edit(
-            content=self.gerar_texto_b(),
-            view=TryoutTimeBView(self),
-        )
-      await interaction.response.defer()
-    else:
+    if not posicao:
       await interaction.response.send_message(
-          f"Esta posição no Time {time_alvo} já está ocupada por"
-          f" {alvo_dict[posicao]}!",
-          ephemeral=True,
-      )
-
-
-class X1View(discord.ui.View):
-
-  def __init__(self, desafiado_id: int):
-    super().__init__(timeout=180)
-    self.desafiado_id = desafiado_id
-
-  @discord.ui.button(
-      label="Aceitar", style=discord.ButtonStyle.green, custom_id="x1_aceitar"
-  )
-  async def aceitar(
-      self, interaction: discord.Interaction, button: discord.ui.Button
-  ):
-    if interaction.user.id != self.desafiado_id:
-      await interaction.response.send_message(
-          "Apenas o jogador desafiado pode responder a este convite!",
+          "⚠️ Selecione primeiro uma posição (**CF, RW, LW, CM ou GK**) antes"
+          " de escolher o seu estilo!",
           ephemeral=True,
       )
       return
-    for child in self.children:
-      child.disabled = True
-    await interaction.response.edit_message(
-        content=(
-            f"✅ **X1 ACEITE!** {interaction.user.mention} aceitou o desafio!"
-            " Que comece o duelo! ⚔️"
-        ),
-        view=self,
-    )
-    self.stop()
 
-  @discord.ui.button(
-      label="Recusar", style=discord.ButtonStyle.red, custom_id="x1_recusar"
-  )
-  async def recusar(
-      self, interaction: discord.Interaction, button: discord.ui.Button
-  ):
-    if interaction.user.id != self.desafiado_id:
-      await interaction.response.send_message(
-          "Apenas o jogador desafiado pode responder a este convite!",
-          ephemeral=True,
-      )
-      return
-    for child in self.children:
-      child.disabled = True
-    await interaction.response.edit_message(
-        content=(
-            f"❌ **X1 RECUSADO.** {interaction.user.mention} recusou o desafio."
-        ),
-        view=self,
-    )
-    self.stop()
+    await interaction.response.send_modal(EstiloModal(self, posicao))
 
 
 @bot.tree.command(
-    name="escalacao", description="Abre o painel de escalação do Blue Lock Rivals"
+    name="ping", description="Testa se o bot do Blue Lock Rivals está online"
 )
-async def escalacao(interaction: discord.Interaction):
-  global ultimo_painel
-  view = EscalacaoView()
-  await interaction.response.send_message(view.gerar_mensagem(), view=view)
-  ultimo_painel = await interaction.original_response()
-
-
-@bot.tree.command(
-    name="moldar_escalacao",
-    description="Molda a escalação e atualiza o painel principal diretamente",
-)
-async def moldar_escalacao(
-    interaction: discord.Interaction,
-    cf: discord.Member = None,
-    lw: discord.Member = None,
-    rw: discord.Member = None,
-    cm: discord.Member = None,
-    gk: discord.Member = None,
-):
-  global ultimo_painel
-  cf_str = cf.display_name if cf else "Vaga Disponível"
-  lw_str = lw.display_name if lw else "Vaga Disponível"
-  rw_str = rw.display_name if rw else "Vaga Disponível"
-  cm_str = cm.display_name if cm else "Vaga Disponível"
-  gk_str = gk.display_name if gk else "Vaga Disponível"
-
-  nova_view = EscalacaoView(
-      cf=cf_str, lw=lw_str, rw=rw_str, cm=cm_str, gk=gk_str
-  )
-
-  if ultimo_painel:
-    try:
-      await ultimo_painel.edit(
-          content=nova_view.gerar_mensagem(), view=nova_view
-      )
-      await interaction.response.send_message(
-          "✅ Escalação moldada e atualizada com sucesso no painel principal!",
-          ephemeral=True,
-      )
-      return
-    except discord.HTTPException:
-      pass
-
-  await interaction.response.send_message(
-      nova_view.gerar_mensagem(), view=nova_view
-  )
-  ultimo_painel = await interaction.original_response()
-
-
-@bot.tree.command(
-    name="rank", description="Cria e exibe o Ranking Top 10 do Blue Lock Rivals"
-)
-async def rank(
-    interaction: discord.Interaction,
-    top1: discord.Member = None,
-    top2: discord.Member = None,
-    top3: discord.Member = None,
-    top4: discord.Member = None,
-    top5: discord.Member = None,
-    top6: discord.Member = None,
-    top7: discord.Member = None,
-    top8: discord.Member = None,
-    top9: discord.Member = None,
-    top10: discord.Member = None,
-):
-  posicoes = [
-      ("👑 1º Lugar", top1),
-      ("🥈 2º Lugar", top2),
-      ("🥉 3º Lugar", top3),
-      ("4º Lugar", top4),
-      ("5º Lugar", top5),
-      ("6º Lugar", top6),
-      ("7º Lugar", top7),
-      ("8º Lugar", top8),
-      ("9º Lugar", top9),
-      ("10º Lugar", top10),
-  ]
-
-  descricao = ""
-  for label, membro in posicoes:
-    mencao = membro.mention if membro else "*(Vago)*"
-    descricao += f"**{label}:** {mencao}\n"
-
-  embed = discord.Embed(
-      title="🏆 RANKING OFICIAL — TOP 10 BLUE LOCK RIVALS",
-      description=descricao,
-      color=discord.Color.from_rgb(255, 215, 0),
-  )
-  embed.set_footer(
-      text=f"Ranking atualizado por {interaction.user.display_name}"
-  )
-  await interaction.response.send_message(embed=embed)
-
-
-@bot.tree.command(
-    name="tryout",
-    description="Abre o painel de treino interno (Time A e Time B separados)",
-)
-async def tryout(interaction: discord.Interaction):
-  manager = TryoutManager()
-  view_a = TryoutTimeAView(manager)
-  view_b = TryoutTimeBView(manager)
-
-  await interaction.response.send_message(
-      manager.gerar_texto_a(), view=view_a
-  )
-  manager.msg_a = await interaction.original_response()
-
-  sub_msg = await interaction.channel.send(
-      manager.gerar_texto_b(), view=view_b
-  )
-  manager.msg_b = sub_msg
-
-
-@bot.tree.command(
-    name="x1", description="Desafia outro jogador para um X1 no Blue Lock Rivals"
-)
-async def x1(interaction: discord.Interaction, adversario: discord.Member):
-  autor = interaction.user
-  if adversario.id == autor.id:
-    await interaction.response.send_message(
-        "Não podes desafiar a ti próprio para um X1!", ephemeral=True
-    )
-    return
-  if adversario.bot:
-    await interaction.response.send_message(
-        "Não podes desafiar um bot para um X1!", ephemeral=True
-    )
-    return
-
-  view = X1View(desafiado_id=adversario.id)
-  await interaction.response.send_message(
-      f"⚔️ {autor.mention} convidou {adversario.mention} para um x1 👀!",
-      view=view,
-  )
-
-
-@bot.tree.command(name="ping", description="Verifica o estado do bot")
 async def ping(interaction: discord.Interaction):
-  await interaction.response.send_message("Pong! ⚽ Bot operacional.")
+  await interaction.response.send_message(
+      "⚽ Pong! Bot do Blue Lock Rivals ativo."
+  )
+
+
+@bot.tree.command(
+    name="scrim",
+    description="Abre a escalação de scrim do time no Blue Lock Rivals",
+)
+async def scrim(interaction: discord.Interaction):
+  view = ScrimView()
+  await interaction.response.send_message(view.gerar_mensagem(), view=view)
 
 
 if __name__ == "__main__":
@@ -502,4 +228,4 @@ if __name__ == "__main__":
   if token:
     bot.run(token)
   else:
-    print("Erro: A variável de ambiente DISCORD_TOKEN não está definida!")
+    print("Erro: DISCORD_TOKEN não configurado.")
