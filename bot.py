@@ -1,4 +1,5 @@
 import os
+import re
 from threading import Thread
 from flask import Flask
 import discord
@@ -469,6 +470,161 @@ class TryoutTimeView(discord.ui.View):
     )
 
 
+def formatar_ping_rank(texto: str, guild: discord.Guild | None) -> str:
+  limpo = texto.strip()
+  if not limpo:
+    return "Pendente"
+  match = re.fullmatch(r"<@&(\d+)>", limpo)
+  if match:
+    role_id = int(match.group(1))
+    if guild:
+      role = guild.get_role(role_id)
+      if role:
+        return role.mention
+    return f"<@&{role_id}>"
+  if guild:
+    role = discord.utils.get(guild.roles, name=limpo.lstrip("@"))
+    if role:
+      return role.mention
+  return limpo
+
+
+class RankingModal(discord.ui.Modal, title="Selecionar Ranking"):
+  ranking_input = discord.ui.TextInput(
+      label="Digite ou cole o ping do rank",
+      placeholder="Ex: @Rank ou <@&123456789012345678>",
+      required=True,
+      max_length=100,
+  )
+
+  def __init__(self, teste_view):
+    super().__init__()
+    self.teste_view = teste_view
+
+  async def on_submit(self, interaction: discord.Interaction):
+    self.teste_view.ranking = formatar_ping_rank(
+        self.ranking_input.value, interaction.guild
+    )
+    await interaction.response.edit_message(
+        content=self.teste_view.gerar_molde(), view=self.teste_view
+    )
+
+
+class JogadorSelect(discord.ui.UserSelect):
+
+  def __init__(self):
+    super().__init__(
+        placeholder="Selecionar jogador que foi testado...",
+        min_values=1,
+        max_values=1,
+        row=0,
+    )
+
+  async def callback(self, interaction: discord.Interaction):
+    view: TesteMoldeView = self.view
+    if not await view.verificar_autor(interaction):
+      return
+    view.jogador = self.values[0]
+    await interaction.response.edit_message(
+        content=view.gerar_molde(), view=view
+    )
+
+
+class AvaliadorSelect(discord.ui.UserSelect):
+
+  def __init__(self):
+    super().__init__(
+        placeholder="Selecionar avaliador...",
+        min_values=1,
+        max_values=1,
+        row=1,
+    )
+
+  async def callback(self, interaction: discord.Interaction):
+    view: TesteMoldeView = self.view
+    if not await view.verificar_autor(interaction):
+      return
+    view.avaliador = self.values[0]
+    await interaction.response.edit_message(
+        content=view.gerar_molde(), view=view
+    )
+
+
+class TesteMoldeView(discord.ui.View):
+
+  def __init__(self, autor_id: int):
+    super().__init__(timeout=900)
+    self.autor_id = autor_id
+    self.jogador: discord.User | discord.Member | None = None
+    self.avaliador: discord.User | discord.Member | None = None
+    self.resultado: str | None = None
+    self.ranking: str | None = None
+
+    self.add_item(JogadorSelect())
+    self.add_item(AvaliadorSelect())
+
+  async def verificar_autor(self, interaction: discord.Interaction) -> bool:
+    if interaction.user.id != self.autor_id:
+      await interaction.response.send_message(
+          "⚠️ Apenas quem usou `/teste` pode preencher ou alterar este molde.",
+          ephemeral=True,
+      )
+      return False
+    return True
+
+  def gerar_molde(self) -> str:
+    txt_jogador = self.jogador.mention if self.jogador else "Pendente"
+    txt_avaliador = self.avaliador.mention if self.avaliador else "Pendente"
+    txt_resultado = self.resultado if self.resultado else "Pendente"
+    txt_ranking = self.ranking if self.ranking else "Pendente"
+
+    return (
+        "----------------------------------------------------\n"
+        "***RESULTADO DE TESTE***\n"
+        "----------------------------------------------------\n"
+        f"➜ 👤 JOGADOR: {txt_jogador}\n"
+        f"➜ 🎯 AVALIADOR: {txt_avaliador}\n\n"
+        f"➤ 🃏 RESULTADO: {txt_resultado}\n"
+        f"➤ ⭐ RANKING: {txt_ranking}"
+    )
+
+  @discord.ui.button(
+      label="aprovado🥳", style=discord.ButtonStyle.success, row=2
+  )
+  async def aprovado_btn(
+      self, interaction: discord.Interaction, button: discord.ui.Button
+  ):
+    if not await self.verificar_autor(interaction):
+      return
+    self.resultado = "aprovado🥳"
+    await interaction.response.edit_message(
+        content=self.gerar_molde(), view=self
+    )
+
+  @discord.ui.button(
+      label="reprovado😔", style=discord.ButtonStyle.danger, row=2
+  )
+  async def reprovado_btn(
+      self, interaction: discord.Interaction, button: discord.ui.Button
+  ):
+    if not await self.verificar_autor(interaction):
+      return
+    self.resultado = "reprovado😔"
+    await interaction.response.edit_message(
+        content=self.gerar_molde(), view=self
+    )
+
+  @discord.ui.button(
+      label="Selecionar ranking", style=discord.ButtonStyle.primary, row=2
+  )
+  async def ranking_btn(
+      self, interaction: discord.Interaction, button: discord.ui.Button
+  ):
+    if not await self.verificar_autor(interaction):
+      return
+    await interaction.response.send_modal(RankingModal(self))
+
+
 @bot.tree.command(
     name="ping", description="Testa se o bot do Blue Lock Rivals está online"
 )
@@ -727,36 +883,21 @@ async def cancel_tryout(interaction: discord.Interaction):
 
 @bot.tree.command(
     name="teste",
-    description="Cria um resultado de teste com jogador, avaliador, resultado e ranking",
+    description="Abre o molde de resultado de teste para selecionar jogador, avaliador, resultado e ranking",
 )
-@app_commands.describe(
-    jogador="Selecione o jogador",
-    avaliador="Selecione o avaliador",
-    resultado="Aprovado ou Reprovado",
-    ranking="Marque o cargo do ranking",
-)
-@app_commands.choices(
-    resultado=[
-        app_commands.Choice(name="APROVADO", value="APROVADO"),
-        app_commands.Choice(name="REPROVADO", value="REPROVADO"),
-    ]
-)
-async def teste(
-    interaction: discord.Interaction,
-    jogador: discord.Member,
-    avaliador: discord.Member,
-    resultado: app_commands.Choice[str],
-    ranking: discord.Role,
-):
-  status = resultado.value
-  emoji = "🥳" if status == "APROVADO" else "❌"
-
-  texto = (
-      "----------------------------------------------------\n"
-      "***RESULTADO DE TESTE***\n"
-      "----------------------------------------------------\n"
-      f"➜ 👤 JOGADOR: {jogador.mention}\n"
-      f"➜ 🎯 AVALIADOR: {avaliador.mention}\n\n"
-      f"➤ 🃏 RESULTADO: {status}{emoji}\n"
-      f"➤ ⭐ RANKING: {ranking.mention}"
+async def teste(interaction: discord.Interaction):
+  view = TesteMoldeView(interaction.user.id)
+  await interaction.response.send_message(
+      view.gerar_molde(),
+      view=view,
+      allowed_mentions=discord.AllowedMentions(users=True, roles=True),
   )
+
+
+if __name__ == "__main__":
+  keep_alive()
+  token = os.getenv("DISCORD_TOKEN")
+  if token:
+    bot.run(token)
+  else:
+    print("Erro: DISCORD_TOKEN não configurado.")
