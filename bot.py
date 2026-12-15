@@ -29,7 +29,6 @@ intents.members = True
 
 bot = commands.Bot(command_prefix="!", intents=intents)
 
-# Guarda a view e a mensagem da scrim ativa
 scrim_ativa = {"view": None, "mensagem": None}
 
 
@@ -101,12 +100,6 @@ class ScrimView(discord.ui.View):
     return dados["nome"]
 
   def gerar_mensagem(self):
-    if self.cancelada:
-      return (
-          "🚫 **ESCALAÇÃO SCRIM — CANCELADA** 🚫\n\n"
-          "*Esta scrim foi cancelada. Use `/scrim` para montar uma nova"
-          " escalação.*"
-      )
     return (
         "⚽ **ESCALAÇÃO SCRIM — BLUE LOCK RIVALS** ⚽\n\n"
         f"🔸 **CF:** {self.formatar_vaga(self.vagas['CF'])}\n"
@@ -257,7 +250,7 @@ async def scrim(interaction: discord.Interaction):
 
 @bot.tree.command(
     name="cancel_scrim",
-    description="Cancela a escalação de scrim ativa e desativa os botões",
+    description="Cancela a escalação de scrim ativa",
 )
 async def cancel_scrim(interaction: discord.Interaction):
   view = scrim_ativa.get("view")
@@ -265,7 +258,7 @@ async def cancel_scrim(interaction: discord.Interaction):
 
   if not view or view.cancelada:
     await interaction.response.send_message(
-        "⚠️ Não há nenhuma escalação de scrim ativa no momento.",
+        "⚠️ Não há nenhuma scrim ativa no momento.",
         ephemeral=True,
     )
     return
@@ -274,17 +267,14 @@ async def cancel_scrim(interaction: discord.Interaction):
 
   if msg:
     try:
-      await msg.edit(content=view.gerar_mensagem(), view=view)
+      await msg.delete()
     except discord.HTTPException:
       pass
 
   scrim_ativa["view"] = None
   scrim_ativa["mensagem"] = None
 
-  await interaction.response.send_message(
-      "🚫 **A scrim foi cancelada!** A escalação anterior foi desativada e"
-      " será necessário criar outra com `/scrim`."
-  )
+  await interaction.response.send_message("🚫 **A scrim foi cancelada.**")
 
 
 if __name__ == "__main__":
