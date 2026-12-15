@@ -2,6 +2,7 @@ import os
 from threading import Thread
 from flask import Flask
 import discord
+from discord import app_commands
 from discord.ext import commands
 
 app = Flask("")
@@ -246,6 +247,66 @@ async def scrim(interaction: discord.Interaction):
   msg = await interaction.original_response()
   scrim_ativa["view"] = view
   scrim_ativa["mensagem"] = msg
+
+
+@bot.tree.command(
+    name="add",
+    description="Adiciona ou substitui um jogador em uma posição da scrim ativa",
+)
+@app_commands.describe(
+    jogador="Membro do servidor que será escalado",
+    posicao="Posição na escalação (CF, RW, LW, CM ou GK)",
+)
+@app_commands.choices(
+    posicao=[
+        app_commands.Choice(name="CF", value="CF"),
+        app_commands.Choice(name="RW", value="RW"),
+        app_commands.Choice(name="LW", value="LW"),
+        app_commands.Choice(name="CM", value="CM"),
+        app_commands.Choice(name="GK", value="GK"),
+    ]
+)
+async def add(
+    interaction: discord.Interaction,
+    jogador: discord.Member,
+    posicao: app_commands.Choice[str],
+):
+  view = scrim_ativa.get("view")
+  msg = scrim_ativa.get("mensagem")
+
+  if not view or view.cancelada or not msg:
+    await interaction.response.send_message(
+        "❌ Não há nenhuma scrim aberta! Use `/scrim` para criar uma"
+        " escalação primeiro.",
+        ephemeral=True,
+    )
+    return
+
+  pos_escolhida = posicao.value
+  nome_jogador = jogador.display_name
+
+  # Remove o jogador de qualquer outra vaga que ele já estivesse ocupando
+  pos_anterior = view.encontrar_posicao_do_usuario(nome_jogador)
+  if pos_anterior is not None:
+    view.vagas[pos_anterior] = {"nome": None, "estilo": None}
+
+  # Coloca o jogador na posição escolhida (mesmo que já estivesse ocupada)
+  view.vagas[pos_escolhida] = {"nome": nome_jogador, "estilo": None}
+
+  try:
+    await msg.edit(content=view.gerar_mensagem(), view=view)
+    await interaction.response.send_message(
+        f"✅ **{nome_jogador}** foi colocado como **{pos_escolhida}** na"
+        " escalação!",
+        ephemeral=True,
+    )
+  except discord.HTTPException:
+    scrim_ativa["view"] = None
+    scrim_ativa["mensagem"] = None
+    await interaction.response.send_message(
+        "❌ A mensagem da scrim não existe mais. Abra uma nova com `/scrim`.",
+        ephemeral=True,
+    )
 
 
 @bot.tree.command(
