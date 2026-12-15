@@ -1,3 +1,4 @@
+import json
 import os
 import re
 from threading import Thread
@@ -30,6 +31,30 @@ intents.message_content = True
 intents.members = True
 
 bot = commands.Bot(command_prefix="!", intents=intents)
+
+BLACKLIST_FILE = "blacklist.json"
+
+
+def carregar_blacklist() -> set[int]:
+  if os.path.exists(BLACKLIST_FILE):
+    try:
+      with open(BLACKLIST_FILE, "r", encoding="utf-8") as f:
+        dados = json.load(f)
+        return set(int(uid) for uid in dados)
+    except Exception:
+      return set()
+  return set()
+
+
+def salvar_blacklist(lista: set[int]):
+  try:
+    with open(BLACKLIST_FILE, "w", encoding="utf-8") as f:
+      json.dump(list(lista), f)
+  except Exception:
+    pass
+
+
+blacklist_ids: set[int] = carregar_blacklist()
 
 scrim_ativa = {"view": None, "mensagem": None}
 tryout_ativo = {
@@ -139,6 +164,13 @@ class ScrimView(discord.ui.View):
     if self.cancelada:
       await interaction.response.send_message(
           "❌ Esta scrim foi cancelada! Abra uma nova com `/scrim`.",
+          ephemeral=True,
+      )
+      return
+
+    if interaction.user.id in blacklist_ids:
+      await interaction.response.send_message(
+          "⛔ Você está na **Black List** e não pode entrar em escalações.",
           ephemeral=True,
       )
       return
@@ -364,6 +396,13 @@ class TryoutTimeView(discord.ui.View):
       )
       return
 
+    if interaction.user.id in blacklist_ids:
+      await interaction.response.send_message(
+          "⛔ Você está na **Black List** e não pode participar de tryouts.",
+          ephemeral=True,
+      )
+      return
+
     user_nome = interaction.user.display_name
     vaga_alvo = self.estado.times[self.time_key][posicao]
     vaga_atual = self.estado.encontrar_vaga_do_usuario(user_nome)
@@ -403,41 +442,31 @@ class TryoutTimeView(discord.ui.View):
     if trocou_de_time:
       await self.estado.sincronizar_outra_mensagem(self.time_key)
 
-  @discord.ui.button(
-      label="CF", style=discord.ButtonStyle.green, row=0
-  )
+  @discord.ui.button(label="CF", style=discord.ButtonStyle.green, row=0)
   async def cf_btn(
       self, interaction: discord.Interaction, button: discord.ui.Button
   ):
     await self.processar_posicao(interaction, "CF")
 
-  @discord.ui.button(
-      label="RW", style=discord.ButtonStyle.blurple, row=0
-  )
+  @discord.ui.button(label="RW", style=discord.ButtonStyle.blurple, row=0)
   async def rw_btn(
       self, interaction: discord.Interaction, button: discord.ui.Button
   ):
     await self.processar_posicao(interaction, "RW")
 
-  @discord.ui.button(
-      label="LW", style=discord.ButtonStyle.blurple, row=0
-  )
+  @discord.ui.button(label="LW", style=discord.ButtonStyle.blurple, row=0)
   async def lw_btn(
       self, interaction: discord.Interaction, button: discord.ui.Button
   ):
     await self.processar_posicao(interaction, "LW")
 
-  @discord.ui.button(
-      label="CM", style=discord.ButtonStyle.blurple, row=0
-  )
+  @discord.ui.button(label="CM", style=discord.ButtonStyle.blurple, row=0)
   async def cm_btn(
       self, interaction: discord.Interaction, button: discord.ui.Button
   ):
     await self.processar_posicao(interaction, "CM")
 
-  @discord.ui.button(
-      label="GK", style=discord.ButtonStyle.red, row=0
-  )
+  @discord.ui.button(label="GK", style=discord.ButtonStyle.red, row=0)
   async def gk_btn(
       self, interaction: discord.Interaction, button: discord.ui.Button
   ):
@@ -668,6 +697,13 @@ async def add(
     jogador: discord.Member,
     posicao: app_commands.Choice[str],
 ):
+  if jogador.id in blacklist_ids:
+    await interaction.response.send_message(
+        f"⛔ **{jogador.display_name}** está na **Black List** e não pode ser escalado!",
+        ephemeral=True,
+    )
+    return
+
   view = scrim_ativa.get("view")
   msg = scrim_ativa.get("mensagem")
 
@@ -891,6 +927,58 @@ async def teste(interaction: discord.Interaction):
       view.gerar_molde(),
       view=view,
       allowed_mentions=discord.AllowedMentions(users=True, roles=True),
+  )
+
+
+@bot.tree.command(
+    name="black_list",
+    description="Adiciona um jogador à Black List (bloqueia entrada em scrim, tryout e /add)",
+)
+@app_commands.describe(
+    jogador="Jogador que será bloqueado das escalações",
+    motivo="Motivo opcional da punição",
+)
+async def black_list(
+    interaction: discord.Interaction,
+    jogador: discord.Member,
+    motivo: str = None,
+):
+  if jogador.id in blacklist_ids:
+    await interaction.response.send_message(
+        f"⚠️ {jogador.mention} já está na **Black List**.",
+        ephemeral=True,
+    )
+    return
+
+  blacklist_ids.add(jogador.id)
+  salvar_blacklist(blacklist_ids)
+
+  texto_motivo = f"\n📝 **Motivo:** {motivo}" if motivo else ""
+  await interaction.response.send_message(
+      f"⛔ {jogador.mention} foi adicionado à **Black List** por {interaction.user.mention} e está bloqueado de todas as escalações (Scrim, Tryout e `/add`).{texto_motivo}"
+  )
+
+
+@bot.tree.command(
+    name="unblacklist",
+    description="Remove um jogador da Black List",
+)
+@app_commands.describe(jogador="Jogador que será liberado para jogar novamente")
+async def unblacklist(
+    interaction: discord.Interaction, jogador: discord.Member
+):
+  if jogador.id not in blacklist_ids:
+    await interaction.response.send_message(
+        f"⚠️ {jogador.mention} não está na **Black List**.",
+        ephemeral=True,
+    )
+    return
+
+  blacklist_ids.remove(jogador.id)
+  salvar_blacklist(blacklist_ids)
+
+  await interaction.response.send_message(
+      f"✅ {jogador.mention} foi removido da **Black List** e já pode entrar nas escalações."
   )
 
 
