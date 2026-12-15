@@ -227,11 +227,13 @@ class ScrimView(discord.ui.View):
       return
 
     await interaction.response.send_modal(EstiloModal(self, posicao))
-    @bot.tree.command(
+
+
+@bot.tree.command(
     name="ping", description="Testa se o bot do Blue Lock Rivals está online"
 )
 async def ping(interaction: discord.Interaction):
-await interaction.response.send_message(
+  await interaction.response.send_message(
       "⚽ Pong! Bot do Blue Lock Rivals ativo."
   )
 
