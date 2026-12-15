@@ -31,6 +31,7 @@ intents.members = True
 bot = commands.Bot(command_prefix="!", intents=intents)
 
 scrim_ativa = {"view": None, "mensagem": None}
+tryout_ativo = {"view": None, "mensagem": None}
 
 
 @bot.event
@@ -229,6 +230,251 @@ class ScrimView(discord.ui.View):
     await interaction.response.send_modal(EstiloModal(self, posicao))
 
 
+class EstiloTryoutModal(
+    discord.ui.Modal, title="Escolher Estilo — Tryout Blue Lock Rivals"
+):
+  estilo_input = discord.ui.TextInput(
+      label="Qual personagem / estilo você vai usar?",
+      placeholder="Ex: Isagi, Rin, Nagi, Shidou, Barou...",
+      required=True,
+      max_length=40,
+  )
+
+  def __init__(self, view, time_key: str, posicao: str):
+    super().__init__()
+    self.tryout_view = view
+    self.time_key = time_key
+    self.posicao = posicao
+
+  async def on_submit(self, interaction: discord.Interaction):
+    if self.tryout_view.encerrado:
+      await interaction.response.send_message(
+          "❌ Este tryout já foi encerrado!", ephemeral=True
+      )
+      return
+
+    estilo = self.estilo_input.value.strip()
+    user_nome = interaction.user.display_name
+
+    ocupante = self.tryout_view.times[self.time_key].get(self.posicao)
+    if not ocupante or ocupante["nome"] != user_nome:
+      await interaction.response.send_message(
+          "❌ Você não ocupa mais essa posição para definir o estilo.",
+          ephemeral=True,
+      )
+      return
+
+    ocupante["estilo"] = estilo
+    await interaction.response.edit_message(
+        content=self.tryout_view.gerar_mensagem(), view=self.tryout_view
+    )
+
+
+class TryoutView(discord.ui.View):
+  POSICOES = ["CF", "RW", "LW", "CM", "GK"]
+
+  def __init__(self):
+    super().__init__(timeout=None)
+    self.encerrado = False
+    self.times = {
+        "A": {pos: {"nome": None, "estilo": None} for pos in self.POSICOES},
+        "B": {pos: {"nome": None, "estilo": None} for pos in self.POSICOES},
+    }
+
+  def formatar_vaga(self, dados: dict) -> str:
+    if not dados["nome"]:
+      return "Vaga Disponível"
+    if dados["estilo"]:
+      return f"{dados['nome']} — **{dados['estilo']}**"
+    return dados["nome"]
+
+  def gerar_mensagem(self):
+    linhas_a = "\n".join(
+        f"🔸 **{pos}:** {self.formatar_vaga(self.times['A'][pos])}"
+        for pos in self.POSICOES
+    )
+    linhas_b = "\n".join(
+        f"🔹 **{pos}:** {self.formatar_vaga(self.times['B'][pos])}"
+        for pos in self.POSICOES
+    )
+    return (
+        "⚽ **TRYOUT — BLUE LOCK RIVALS (TIME A vs TIME B)** ⚽\n\n"
+        f"**🔵 TIME A**\n{linhas_a}\n\n"
+        f"**🔴 TIME B**\n{linhas_b}"
+    )
+
+  def encontrar_vaga_do_usuario(
+      self, user_nome: str
+  ) -> tuple[str, str] | None:
+    for time_key in ("A", "B"):
+      for pos in self.POSICOES:
+        if self.times[time_key][pos]["nome"] == user_nome:
+          return (time_key, pos)
+    return None
+
+  async def processar_clique(
+      self, interaction: discord.Interaction, time_key: str, posicao: str
+  ):
+    if self.encerrado:
+      await interaction.response.send_message(
+          "❌ Este tryout já foi encerrado! Abra um novo com `/tryout`.",
+          ephemeral=True,
+      )
+      return
+
+    user_nome = interaction.user.display_name
+    vaga_alvo = self.times[time_key][posicao]
+    vaga_atual = self.encontrar_vaga_do_usuario(user_nome)
+
+    if vaga_alvo["nome"] == user_nome:
+      self.times[time_key][posicao] = {"nome": None, "estilo": None}
+      await interaction.response.edit_message(
+          content=self.gerar_mensagem(), view=self
+      )
+      return
+
+    if vaga_alvo["nome"] is not None:
+      await interaction.response.send_message(
+          f"❌ A vaga **{posicao}** do **Time {time_key}** já está ocupada por **{vaga_alvo['nome']}**!",
+          ephemeral=True,
+      )
+      return
+
+    if vaga_atual is not None:
+      time_antigo, pos_antiga = vaga_atual
+      self.times[time_antigo][pos_antiga] = {"nome": None, "estilo": None}
+
+    self.times[time_key][posicao] = {"nome": user_nome, "estilo": None}
+    await interaction.response.edit_message(
+        content=self.gerar_mensagem(), view=self
+    )
+
+  async def abrir_modal_estilo(
+      self, interaction: discord.Interaction, time_key: str
+  ):
+    if self.encerrado:
+      await interaction.response.send_message(
+          "❌ Este tryout já foi encerrado!", ephemeral=True
+      )
+      return
+
+    user_nome = interaction.user.display_name
+    vaga_atual = self.encontrar_vaga_do_usuario(user_nome)
+
+    if not vaga_atual or vaga_atual[0] != time_key:
+      await interaction.response.send_message(
+          f"⚠️ Você precisa estar escalado em alguma posição do **Time {time_key}** para usar este botão de estilo!",
+          ephemeral=True,
+      )
+      return
+
+    await interaction.response.send_modal(
+        EstiloTryoutModal(self, time_key, vaga_atual[1])
+    )
+
+  @discord.ui.button(
+      label="A: CF", style=discord.ButtonStyle.green, custom_id="tryout_a_cf", row=0
+  )
+  async def a_cf_btn(
+      self, interaction: discord.Interaction, button: discord.ui.Button
+  ):
+    await self.processar_clique(interaction, "A", "CF")
+
+  @discord.ui.button(
+      label="A: RW", style=discord.ButtonStyle.blurple, custom_id="tryout_a_rw", row=0
+  )
+  async def a_rw_btn(
+      self, interaction: discord.Interaction, button: discord.ui.Button
+  ):
+    await self.processar_clique(interaction, "A", "RW")
+
+  @discord.ui.button(
+      label="A: LW", style=discord.ButtonStyle.blurple, custom_id="tryout_a_lw", row=0
+  )
+  async def a_lw_btn(
+      self, interaction: discord.Interaction, button: discord.ui.Button
+  ):
+    await self.processar_clique(interaction, "A", "LW")
+
+  @discord.ui.button(
+      label="A: CM", style=discord.ButtonStyle.blurple, custom_id="tryout_a_cm", row=0
+  )
+  async def a_cm_btn(
+      self, interaction: discord.Interaction, button: discord.ui.Button
+  ):
+    await self.processar_clique(interaction, "A", "CM")
+
+  @discord.ui.button(
+      label="A: GK", style=discord.ButtonStyle.red, custom_id="tryout_a_gk", row=0
+  )
+  async def a_gk_btn(
+      self, interaction: discord.Interaction, button: discord.ui.Button
+  ):
+    await self.processar_clique(interaction, "A", "GK")
+
+  @discord.ui.button(
+      label="B: CF", style=discord.ButtonStyle.green, custom_id="tryout_b_cf", row=1
+  )
+  async def b_cf_btn(
+      self, interaction: discord.Interaction, button: discord.ui.Button
+  ):
+    await self.processar_clique(interaction, "B", "CF")
+
+  @discord.ui.button(
+      label="B: RW", style=discord.ButtonStyle.blurple, custom_id="tryout_b_rw", row=1
+  )
+  async def b_rw_btn(
+      self, interaction: discord.Interaction, button: discord.ui.Button
+  ):
+    await self.processar_clique(interaction, "B", "RW")
+
+  @discord.ui.button(
+      label="B: LW", style=discord.ButtonStyle.blurple, custom_id="tryout_b_lw", row=1
+  )
+  async def b_lw_btn(
+      self, interaction: discord.Interaction, button: discord.ui.Button
+  ):
+    await self.processar_clique(interaction, "B", "LW")
+
+  @discord.ui.button(
+      label="B: CM", style=discord.ButtonStyle.blurple, custom_id="tryout_b_cm", row=1
+  )
+  async def b_cm_btn(
+      self, interaction: discord.Interaction, button: discord.ui.Button
+  ):
+    await self.processar_clique(interaction, "B", "CM")
+
+  @discord.ui.button(
+      label="B: GK", style=discord.ButtonStyle.red, custom_id="tryout_b_gk", row=1
+  )
+  async def b_gk_btn(
+      self, interaction: discord.Interaction, button: discord.ui.Button
+  ):
+    await self.processar_clique(interaction, "B", "GK")
+
+  @discord.ui.button(
+      label="Estilo Time A",
+      style=discord.ButtonStyle.secondary,
+      custom_id="tryout_estilo_a",
+      row=2,
+  )
+  async def estilo_a_btn(
+      self, interaction: discord.Interaction, button: discord.ui.Button
+  ):
+    await self.abrir_modal_estilo(interaction, "A")
+
+  @discord.ui.button(
+      label="Estilo Time B",
+      style=discord.ButtonStyle.secondary,
+      custom_id="tryout_estilo_b",
+      row=2,
+  )
+  async def estilo_b_btn(
+      self, interaction: discord.Interaction, button: discord.ui.Button
+  ):
+    await self.abrir_modal_estilo(interaction, "B")
+
+
 @bot.tree.command(
     name="ping", description="Testa se o bot do Blue Lock Rivals está online"
 )
@@ -276,155 +522,4 @@ async def add(
   msg = scrim_ativa.get("mensagem")
 
   if not view or view.cancelada or not msg:
-    await interaction.response.send_message(
-        "❌ Não há nenhuma scrim aberta! Use `/scrim` para criar uma escalação primeiro.",
-        ephemeral=True,
-    )
-    return
-
-  pos_escolhida = posicao.value
-  nome_jogador = jogador.display_name
-
-  pos_anterior = view.encontrar_posicao_do_usuario(nome_jogador)
-  if pos_anterior is not None:
-    view.vagas[pos_anterior] = {"nome": None, "estilo": None}
-
-  view.vagas[pos_escolhida] = {"nome": nome_jogador, "estilo": None}
-
-  try:
-    await msg.edit(content=view.gerar_mensagem(), view=view)
-    await interaction.response.send_message(
-        f"✅ **{nome_jogador}** foi colocado como **{pos_escolhida}** na escalação!",
-        ephemeral=True,
-    )
-  except discord.HTTPException:
-    scrim_ativa["view"] = None
-    scrim_ativa["mensagem"] = None
-    await interaction.response.send_message(
-        "❌ A mensagem da scrim não existe mais. Abra uma nova com `/scrim`.",
-        ephemeral=True,
-    )
-
-
-@bot.tree.command(
-    name="remove",
-    description="Remove um jogador da escalação de scrim ativa",
-)
-@app_commands.describe(
-    posicao="Posição que você quer esvaziar",
-    jogador="Ou escolha o jogador do servidor que deseja remover",
-)
-@app_commands.choices(
-    posicao=[
-        app_commands.Choice(name="CF", value="CF"),
-        app_commands.Choice(name="RW", value="RW"),
-        app_commands.Choice(name="LW", value="LW"),
-        app_commands.Choice(name="CM", value="CM"),
-        app_commands.Choice(name="GK", value="GK"),
-    ]
-)
-async def remove(
-    interaction: discord.Interaction,
-    posicao: app_commands.Choice[str] = None,
-    jogador: discord.Member = None,
-):
-  view = scrim_ativa.get("view")
-  msg = scrim_ativa.get("mensagem")
-
-  if not view or view.cancelada or not msg:
-    await interaction.response.send_message(
-        "❌ Não há nenhuma scrim aberta! Use `/scrim` para criar uma escalação primeiro.",
-        ephemeral=True,
-    )
-    return
-
-  if not view.tem_alguem_escalado():
-    await interaction.response.send_message(
-        "⚠️ A escalação está vazia! Não há ninguém para remover.",
-        ephemeral=True,
-    )
-    return
-
-  if not posicao and not jogador:
-    await interaction.response.send_message(
-        "⚠️ Escolha uma **posição** ou um **jogador** para remover.",
-        ephemeral=True,
-    )
-    return
-
-  pos_alvo = None
-  nome_removido = None
-
-  if posicao:
-    pos_alvo = posicao.value
-    nome_removido = view.vagas[pos_alvo]["nome"]
-    if not nome_removido:
-      await interaction.response.send_message(
-          f"⚠️ A posição **{pos_alvo}** já está vazia.",
-          ephemeral=True,
-      )
-      return
-  elif jogador:
-    nome_alvo = jogador.display_name
-    pos_alvo = view.encontrar_posicao_do_usuario(nome_alvo)
-    if not pos_alvo:
-      await interaction.response.send_message(
-          f"⚠️ **{nome_alvo}** não está na escalação atual.",
-          ephemeral=True,
-      )
-      return
-    nome_removido = nome_alvo
-
-  view.vagas[pos_alvo] = {"nome": None, "estilo": None}
-
-  try:
-    await msg.edit(content=view.gerar_mensagem(), view=view)
-    await interaction.response.send_message(
-        f"✅ **{nome_removido}** foi removido da posição **{pos_alvo}**.",
-        ephemeral=True,
-    )
-  except discord.HTTPException:
-    scrim_ativa["view"] = None
-    scrim_ativa["mensagem"] = None
-    await interaction.response.send_message(
-        "❌ A mensagem da scrim não existe mais. Abra uma nova com `/scrim`.",
-        ephemeral=True,
-    )
-
-
-@bot.tree.command(
-    name="cancel_scrim",
-    description="Cancela a escalação de scrim ativa",
-)
-async def cancel_scrim(interaction: discord.Interaction):
-  view = scrim_ativa.get("view")
-  msg = scrim_ativa.get("mensagem")
-
-  if not view or view.cancelada:
-    await interaction.response.send_message(
-        "⚠️ Não há nenhuma scrim ativa no momento.",
-        ephemeral=True,
-    )
-    return
-
-  view.encerrar()
-
-  if msg:
-    try:
-      await msg.delete()
-    except discord.HTTPException:
-      pass
-
-  scrim_ativa["view"] = None
-  scrim_ativa["mensagem"] = None
-
-  await interaction.response.send_message("🚫 **A scrim foi cancelada.**")
-
-
-if __name__ == "__main__":
-  keep_alive()
-  token = os.getenv("DISCORD_TOKEN")
-  if token:
-    bot.run(token)
-  else:
-    print("Erro: DISCORD_TOKEN não configurado.")
+    await interaction.response
