@@ -148,8 +148,7 @@ class ScrimView(discord.ui.View):
 
     if vaga_alvo["nome"] is not None:
       await interaction.response.send_message(
-          f"❌ A posição **{posicao}** já está ocupada por"
-          f" **{vaga_alvo['nome']}**!",
+          f"❌ A posição **{posicao}** já está ocupada por **{vaga_alvo['nome']}**!",
           ephemeral=True,
       )
       return
@@ -222,8 +221,7 @@ class ScrimView(discord.ui.View):
 
     if not posicao:
       await interaction.response.send_message(
-          "⚠️ Selecione primeiro uma posição (**CF, RW, LW, CM ou GK**) antes"
-          " de escolher o seu estilo!",
+          "⚠️ Selecione primeiro uma posição (**CF, RW, LW, CM ou GK**) antes de escolher o seu estilo!",
           ephemeral=True,
       )
       return
@@ -279,4 +277,119 @@ async def add(
 
   if not view or view.cancelada or not msg:
     await interaction.response.send_message(
-        "❌ Não há nenhuma scrim
+        "❌ Não há nenhuma scrim aberta! Use `/scrim` para criar uma escalação primeiro.",
+        ephemeral=True,
+    )
+    return
+
+  pos_escolhida = posicao.value
+  nome_jogador = jogador.display_name
+
+  pos_anterior = view.encontrar_posicao_do_usuario(nome_jogador)
+  if pos_anterior is not None:
+    view.vagas[pos_anterior] = {"nome": None, "estilo": None}
+
+  view.vagas[pos_escolhida] = {"nome": nome_jogador, "estilo": None}
+
+  try:
+    await msg.edit(content=view.gerar_mensagem(), view=view)
+    await interaction.response.send_message(
+        f"✅ **{nome_jogador}** foi colocado como **{pos_escolhida}** na escalação!",
+        ephemeral=True,
+    )
+  except discord.HTTPException:
+    scrim_ativa["view"] = None
+    scrim_ativa["mensagem"] = None
+    await interaction.response.send_message(
+        "❌ A mensagem da scrim não existe mais. Abra uma nova com `/scrim`.",
+        ephemeral=True,
+    )
+
+
+@bot.tree.command(
+    name="remove",
+    description="Remove um jogador da escalação de scrim ativa",
+)
+@app_commands.describe(
+    posicao="Posição que você quer esvaziar",
+    jogador="Ou escolha o jogador do servidor que deseja remover",
+)
+@app_commands.choices(
+    posicao=[
+        app_commands.Choice(name="CF", value="CF"),
+        app_commands.Choice(name="RW", value="RW"),
+        app_commands.Choice(name="LW", value="LW"),
+        app_commands.Choice(name="CM", value="CM"),
+        app_commands.Choice(name="GK", value="GK"),
+    ]
+)
+async def remove(
+    interaction: discord.Interaction,
+    posicao: app_commands.Choice[str] = None,
+    jogador: discord.Member = None,
+):
+  view = scrim_ativa.get("view")
+  msg = scrim_ativa.get("mensagem")
+
+  if not view or view.cancelada or not msg:
+    await interaction.response.send_message(
+        "❌ Não há nenhuma scrim aberta! Use `/scrim` para criar uma escalação primeiro.",
+        ephemeral=True,
+    )
+    return
+
+  if not view.tem_alguem_escalado():
+    await interaction.response.send_message(
+        "⚠️ A escalação está vazia! Não há ninguém para remover.",
+        ephemeral=True,
+    )
+    return
+
+  if not posicao and not jogador:
+    await interaction.response.send_message(
+        "⚠️ Escolha uma **posição** ou um **jogador** para remover.",
+        ephemeral=True,
+    )
+    return
+
+  pos_alvo = None
+  nome_removido = None
+
+  if posicao:
+    pos_alvo = posicao.value
+    nome_removido = view.vagas[pos_alvo]["nome"]
+    if not nome_removido:
+      await interaction.response.send_message(
+          f"⚠️ A posição **{pos_alvo}** já está vazia.",
+          ephemeral=True,
+      )
+      return
+  elif jogador:
+    nome_alvo = jogador.display_name
+    pos_alvo = view.encontrar_posicao_do_usuario(nome_alvo)
+    if not pos_alvo:
+      await interaction.response.send_message(
+          f"⚠️ **{nome_alvo}** não está na escalação atual.",
+          ephemeral=True,
+      )
+      return
+    nome_removido = nome_alvo
+
+  view.vagas[pos_alvo] = {"nome": None, "estilo": None}
+
+  try:
+    await msg.edit(content=view.gerar_mensagem(), view=view)
+    await interaction.response.send_message(
+        f"✅ **{nome_removido}** foi removido da posição **{pos_alvo}**.",
+        ephemeral=True,
+    )
+  except discord.HTTPException:
+    scrim_ativa["view"] = None
+    scrim_ativa["mensagem"] = None
+    await interaction.response.send_message(
+        "❌ A mensagem da scrim não existe mais. Abra uma nova com `/scrim`.",
+        ephemeral=True,
+    )
+
+
+@bot
