@@ -213,3 +213,25 @@ class ScrimView(discord.ui.View):
     if self.cancelada:
       await interaction.response.send_message(
           "❌ Esta scrim foi cancelada!", ephemeral=True
+      )
+      return
+
+    user_nome = interaction.user.display_name
+    posicao = self.encontrar_posicao_do_usuario(user_nome)
+
+    if not posicao:
+      await interaction.response.send_message(
+          "⚠️ Selecione primeiro uma posição (**CF, RW, LW, CM ou GK**) antes de escolher o seu estilo!",
+          ephemeral=True,
+      )
+      return
+
+    await interaction.response.send_modal(EstiloModal(self, posicao))
+
+
+@bot.tree.command(
+    name="ping", description="Testa se o bot do Blue Lock Rivals está online"
+)
+async def ping(interaction: discord.Interaction):
+  await interaction.response.send_message(
+      "⚽ Pong! Bot do Blue Lock Rivals
