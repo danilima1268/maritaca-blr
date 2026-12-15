@@ -31,6 +31,7 @@ intents.members = True
 bot = commands.Bot(command_prefix="!", intents=intents)
 
 scrim_ativa = {"view": None, "mensagem": None}
+tryout_ativo = {"view": None, "mensagem": None}
 
 
 @bot.event
@@ -229,6 +230,244 @@ class ScrimView(discord.ui.View):
     await interaction.response.send_modal(EstiloModal(self, posicao))
 
 
+class EstiloTryoutModal(
+    discord.ui.Modal, title="Escolher Estilo — Tryout Blue Lock Rivals"
+):
+  estilo_input = discord.ui.TextInput(
+      label="Qual personagem / estilo você vai usar?",
+      placeholder="Ex: Isagi, Rin, Nagi, Shidou, Barou...",
+      required=True,
+      max_length=40,
+  )
+
+  def __init__(self, view, time_key: str, posicao: str):
+    super().__init__()
+    self.tryout_view = view
+    self.time_key = time_key
+    self.posicao = posicao
+
+  async def on_submit(self, interaction: discord.Interaction):
+    estilo = self.estilo_input.value.strip()
+    user_nome = interaction.user.display_name
+
+    ocupante = self.tryout_view.times[self.time_key].get(self.posicao)
+    if not ocupante or ocupante["nome"] != user_nome:
+      await interaction.response.send_message(
+          "❌ Você não ocupa mais essa posição para definir o estilo.",
+          ephemeral=True,
+      )
+      return
+
+    ocupante["estilo"] = estilo
+    await interaction.response.edit_message(
+        content=self.tryout_view.gerar_mensagem(), view=self.tryout_view
+    )
+
+
+class TryoutView(discord.ui.View):
+
+  def __init__(self):
+    super().__init__(timeout=None)
+    self.times = {
+        "A": {
+            "CF": {"nome": None, "estilo": None},
+            "RW": {"nome": None, "estilo": None},
+            "LW": {"nome": None, "estilo": None},
+            "CM": {"nome": None, "estilo": None},
+            "GK": {"nome": None, "estilo": None},
+        },
+        "B": {
+            "CF": {"nome": None, "estilo": None},
+            "RW": {"nome": None, "estilo": None},
+            "LW": {"nome": None, "estilo": None},
+            "CM": {"nome": None, "estilo": None},
+            "GK": {"nome": None, "estilo": None},
+        },
+    }
+
+  def formatar_vaga(self, dados: dict) -> str:
+    if not dados["nome"]:
+      return "Vaga Disponível"
+    if dados["estilo"]:
+      return f"{dados['nome']} — **{dados['estilo']}**"
+    return dados["nome"]
+
+  def gerar_mensagem(self):
+    a = self.times["A"]
+    b = self.times["B"]
+    return (
+        "⚽ **TRYOUT — BLUE LOCK RIVALS (TIME A vs TIME B)** ⚽\n\n"
+        "**🔵 TIME A**\n"
+        f"🔸 **CF:** {self.formatar_vaga(a['CF'])}\n"
+        f"🔸 **RW:** {self.formatar_vaga(a['RW'])}\n"
+        f"🔸 **LW:** {self.formatar_vaga(a['LW'])}\n"
+        f"🔸 **CM:** {self.formatar_vaga(a['CM'])}\n"
+        f"🔸 **GK:** {self.formatar_vaga(a['GK'])}\n\n"
+        "**🔴 TIME B**\n"
+        f"🔹 **CF:** {self.formatar_vaga(b['CF'])}\n"
+        f"🔹 **RW:** {self.formatar_vaga(b['RW'])}\n"
+        f"🔹 **LW:** {self.formatar_vaga(b['LW'])}\n"
+        f"🔹 **CM:** {self.formatar_vaga(b['CM'])}\n"
+        f"🔹 **GK:** {self.formatar_vaga(b['GK'])}"
+    )
+
+  def encontrar_vaga_do_usuario(self, user_nome: str):
+    for time_key in ("A", "B"):
+      for pos, dados in self.times[time_key].items():
+        if dados["nome"] == user_nome:
+          return (time_key, pos)
+    return None
+
+  async def processar_clique(
+      self, interaction: discord.Interaction, time_key: str, posicao: str
+  ):
+    user_nome = interaction.user.display_name
+    vaga_alvo = self.times[time_key][posicao]
+    vaga_atual = self.encontrar_vaga_do_usuario(user_nome)
+
+    if vaga_alvo["nome"] == user_nome:
+      self.times[time_key][posicao] = {"nome": None, "estilo": None}
+      await interaction.response.edit_message(
+          content=self.gerar_mensagem(), view=self
+      )
+      return
+
+    if vaga_alvo["nome"] is not None:
+      await interaction.response.send_message(
+          f"❌ A vaga **{posicao}** do **Time {time_key}** já está ocupada por **{vaga_alvo['nome']}**!",
+          ephemeral=True,
+      )
+      return
+
+    if vaga_atual is not None:
+      time_antigo, pos_antiga = vaga_atual
+      self.times[time_antigo][pos_antiga] = {"nome": None, "estilo": None}
+
+    self.times[time_key][posicao] = {"nome": user_nome, "estilo": None}
+    await interaction.response.edit_message(
+        content=self.gerar_mensagem(), view=self
+    )
+
+  async def abrir_modal_estilo(
+      self, interaction: discord.Interaction, time_key: str
+  ):
+    user_nome = interaction.user.display_name
+    vaga_atual = self.encontrar_vaga_do_usuario(user_nome)
+
+    if not vaga_atual or vaga_atual[0] != time_key:
+      await interaction.response.send_message(
+          f"⚠️ Você precisa estar escalado em alguma posição do **Time {time_key}** para usar este botão de estilo!",
+          ephemeral=True,
+      )
+      return
+
+    await interaction.response.send_modal(
+        EstiloTryoutModal(self, time_key, vaga_atual[1])
+    )
+
+  @discord.ui.button(
+      label="A: CF", style=discord.ButtonStyle.green, custom_id="tryout_a_cf", row=0
+  )
+  async def a_cf_btn(
+      self, interaction: discord.Interaction, button: discord.ui.Button
+  ):
+    await self.processar_clique(interaction, "A", "CF")
+
+  @discord.ui.button(
+      label="A: RW", style=discord.ButtonStyle.blurple, custom_id="tryout_a_rw", row=0
+  )
+  async def a_rw_btn(
+      self, interaction: discord.Interaction, button: discord.ui.Button
+  ):
+    await self.processar_clique(interaction, "A", "RW")
+
+  @discord.ui.button(
+      label="A: LW", style=discord.ButtonStyle.blurple, custom_id="tryout_a_lw", row=0
+  )
+  async def a_lw_btn(
+      self, interaction: discord.Interaction, button: discord.ui.Button
+  ):
+    await self.processar_clique(interaction, "A", "LW")
+
+  @discord.ui.button(
+      label="A: CM", style=discord.ButtonStyle.blurple, custom_id="tryout_a_cm", row=0
+  )
+  async def a_cm_btn(
+      self, interaction: discord.Interaction, button: discord.ui.Button
+  ):
+    await self.processar_clique(interaction, "A", "CM")
+
+  @discord.ui.button(
+      label="A: GK", style=discord.ButtonStyle.red, custom_id="tryout_a_gk", row=0
+  )
+  async def a_gk_btn(
+      self, interaction: discord.Interaction, button: discord.ui.Button
+  ):
+    await self.processar_clique(interaction, "A", "GK")
+
+  @discord.ui.button(
+      label="B: CF", style=discord.ButtonStyle.green, custom_id="tryout_b_cf", row=1
+  )
+  async def b_cf_btn(
+      self, interaction: discord.Interaction, button: discord.ui.Button
+  ):
+    await self.processar_clique(interaction, "B", "CF")
+
+  @discord.ui.button(
+      label="B: RW", style=discord.ButtonStyle.blurple, custom_id="tryout_b_rw", row=1
+  )
+  async def b_rw_btn(
+      self, interaction: discord.Interaction, button: discord.ui.Button
+  ):
+    await self.processar_clique(interaction, "B", "RW")
+
+  @discord.ui.button(
+      label="B: LW", style=discord.ButtonStyle.blurple, custom_id="tryout_b_lw", row=1
+  )
+  async def b_lw_btn(
+      self, interaction: discord.Interaction, button: discord.ui.Button
+  ):
+    await self.processar_clique(interaction, "B", "LW")
+
+  @discord.ui.button(
+      label="B: CM", style=discord.ButtonStyle.blurple, custom_id="tryout_b_cm", row=1
+  )
+  async def b_cm_btn(
+      self, interaction: discord.Interaction, button: discord.ui.Button
+  ):
+    await self.processar_clique(interaction, "B", "CM")
+
+  @discord.ui.button(
+      label="B: GK", style=discord.ButtonStyle.red, custom_id="tryout_b_gk", row=1
+  )
+  async def b_gk_btn(
+      self, interaction: discord.Interaction, button: discord.ui.Button
+  ):
+    await self.processar_clique(interaction, "B", "GK")
+
+  @discord.ui.button(
+      label="Estilo Time A",
+      style=discord.ButtonStyle.secondary,
+      custom_id="tryout_estilo_a",
+      row=2,
+  )
+  async def estilo_a_btn(
+      self, interaction: discord.Interaction, button: discord.ui.Button
+  ):
+    await self.abrir_modal_estilo(interaction, "A")
+
+  @discord.ui.button(
+      label="Estilo Time B",
+      style=discord.ButtonStyle.secondary,
+      custom_id="tryout_estilo_b",
+      row=2,
+  )
+  async def estilo_b_btn(
+      self, interaction: discord.Interaction, button: discord.ui.Button
+  ):
+    await self.abrir_modal_estilo(interaction, "B")
+
+
 @bot.tree.command(
     name="ping", description="Testa se o bot do Blue Lock Rivals está online"
 )
@@ -419,6 +658,18 @@ async def cancel_scrim(interaction: discord.Interaction):
   scrim_ativa["mensagem"] = None
 
   await interaction.response.send_message("🚫 **A scrim foi cancelada.**")
+
+
+@bot.tree.command(
+    name="tryout",
+    description="Abre duas escalações (Time A e Time B) para tryout no Blue Lock Rivals",
+)
+async def tryout(interaction: discord.Interaction):
+  view = TryoutView()
+  await interaction.response.send_message(view.gerar_mensagem(), view=view)
+  msg = await interaction.original_response()
+  tryout_ativo["view"] = view
+  tryout_ativo["mensagem"] = msg
 
 
 if __name__ == "__main__":
