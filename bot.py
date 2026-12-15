@@ -240,6 +240,7 @@ class TryoutEstado:
   POSICOES = ["CF", "RW", "LW", "CM", "GK"]
 
   def __init__(self):
+    self.cancelado = False
     self.times = {
         "A": {pos: {"nome": None, "estilo": None} for pos in self.POSICOES},
         "B": {pos: {"nome": None, "estilo": None} for pos in self.POSICOES},
@@ -254,7 +255,11 @@ class TryoutEstado:
 
   def gerar_texto_time(self, time_key: str) -> str:
     icone = "🔸" if time_key == "A" else "🔹"
-    titulo = "🔵 **TIME A — TRYOUT BLUE LOCK RIVALS**" if time_key == "A" else "🔴 **TIME B — TRYOUT BLUE LOCK RIVALS**"
+    titulo = (
+        "🔵 **TIME A — TRYOUT BLUE LOCK RIVALS**"
+        if time_key == "A"
+        else "🔴 **TIME B — TRYOUT BLUE LOCK RIVALS**"
+    )
     linhas = "\n".join(
         f"{icone} **{pos}:** {self.formatar_vaga(self.times[time_key][pos])}"
         for pos in self.POSICOES
@@ -269,6 +274,8 @@ class TryoutEstado:
     return None
 
   async def sincronizar_outra_mensagem(self, time_que_clicou: str):
+    if self.cancelado:
+      return
     if time_que_clicou == "A":
       msg_outro = tryout_ativo.get("msg_b")
       view_outro = tryout_ativo.get("view_b")
@@ -306,6 +313,12 @@ class TryoutEstiloModal(discord.ui.Modal, title="Escolher Estilo — Tryout"):
     self.posicao = posicao
 
   async def on_submit(self, interaction: discord.Interaction):
+    if self.estado.cancelado:
+      await interaction.response.send_message(
+          "❌ Este tryout já foi cancelado!", ephemeral=True
+      )
+      return
+
     estilo = self.estilo_input.value.strip()
     user_nome = interaction.user.display_name
     vaga = self.estado.times[self.time_key].get(self.posicao)
@@ -335,9 +348,21 @@ class TryoutTimeView(discord.ui.View):
     self.estado = estado
     self.time_key = time_key
 
+  def encerrar(self):
+    for item in self.children:
+      item.disabled = True
+    self.stop()
+
   async def processar_posicao(
       self, interaction: discord.Interaction, posicao: str
   ):
+    if self.estado.cancelado:
+      await interaction.response.send_message(
+          "❌ Este tryout já foi cancelado! Abra um novo com `/tryout`.",
+          ephemeral=True,
+      )
+      return
+
     user_nome = interaction.user.display_name
     vaga_alvo = self.estado.times[self.time_key][posicao]
     vaga_atual = self.estado.encontrar_vaga_do_usuario(user_nome)
@@ -423,6 +448,12 @@ class TryoutTimeView(discord.ui.View):
   async def estilo_btn(
       self, interaction: discord.Interaction, button: discord.ui.Button
   ):
+    if self.estado.cancelado:
+      await interaction.response.send_message(
+          "❌ Este tryout já foi cancelado!", ephemeral=True
+      )
+      return
+
     user_nome = interaction.user.display_name
     vaga_atual = self.estado.encontrar_vaga_do_usuario(user_nome)
 
@@ -652,6 +683,46 @@ async def tryout(interaction: discord.Interaction):
   tryout_ativo["msg_b"] = msg_b
   tryout_ativo["view_a"] = view_a
   tryout_ativo["view_b"] = view_b
+
+
+@bot.tree.command(
+    name="cancel_tryout",
+    description="Cancela o tryout ativo e apaga as escalações dos Times A e B",
+)
+async def cancel_tryout(interaction: discord.Interaction):
+  estado = tryout_ativo.get("estado")
+  msg_a = tryout_ativo.get("msg_a")
+  msg_b = tryout_ativo.get("msg_b")
+  view_a = tryout_ativo.get("view_a")
+  view_b = tryout_ativo.get("view_b")
+
+  if not estado or estado.cancelado:
+    await interaction.response.send_message(
+        "⚠️ Não há nenhum tryout ativo no momento.",
+        ephemeral=True,
+    )
+    return
+
+  estado.cancelado = True
+  if view_a:
+    view_a.encerrar()
+  if view_b:
+    view_b.encerrar()
+
+  for msg in (msg_a, msg_b):
+    if msg:
+      try:
+        await msg.delete()
+      except discord.HTTPException:
+        pass
+
+  tryout_ativo["estado"] = None
+  tryout_ativo["msg_a"] = None
+  tryout_ativo["msg_b"] = None
+  tryout_ativo["view_a"] = None
+  tryout_ativo["view_b"] = None
+
+  await interaction.response.send_message("🚫 **O tryout foi cancelado.**")
 
 
 if __name__ == "__main__":
