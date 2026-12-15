@@ -29,6 +29,9 @@ intents.members = True
 
 bot = commands.Bot(command_prefix="!", intents=intents)
 
+# Guarda a view e a mensagem da scrim ativa
+scrim_ativa = {"view": None, "mensagem": None}
+
 
 @bot.event
 async def on_ready():
@@ -54,10 +57,15 @@ class EstiloModal(discord.ui.Modal, title="Escolher Estilo — Blue Lock Rivals"
     self.posicao = posicao
 
   async def on_submit(self, interaction: discord.Interaction):
+    if self.scrim_view.cancelada:
+      await interaction.response.send_message(
+          "❌ Esta scrim já foi cancelada!", ephemeral=True
+      )
+      return
+
     estilo = self.estilo_input.value.strip()
     user_nome = interaction.user.display_name
 
-    # Garante que o usuário ainda ocupa a posição
     ocupante = self.scrim_view.vagas.get(self.posicao)
     if not ocupante or ocupante["nome"] != user_nome:
       await interaction.response.send_message(
@@ -76,7 +84,7 @@ class ScrimView(discord.ui.View):
 
   def __init__(self):
     super().__init__(timeout=None)
-    # Cada posição guarda {"nome": str | None, "estilo": str | None}
+    self.cancelada = False
     self.vagas = {
         "CF": {"nome": None, "estilo": None},
         "RW": {"nome": None, "estilo": None},
@@ -93,6 +101,12 @@ class ScrimView(discord.ui.View):
     return dados["nome"]
 
   def gerar_mensagem(self):
+    if self.cancelada:
+      return (
+          "🚫 **ESCALAÇÃO SCRIM — CANCELADA** 🚫\n\n"
+          "*Esta scrim foi cancelada. Use `/scrim` para montar uma nova"
+          " escalação.*"
+      )
     return (
         "⚽ **ESCALAÇÃO SCRIM — BLUE LOCK RIVALS** ⚽\n\n"
         f"🔸 **CF:** {self.formatar_vaga(self.vagas['CF'])}\n"
@@ -101,6 +115,12 @@ class ScrimView(discord.ui.View):
         f"🔸 **CM:** {self.formatar_vaga(self.vagas['CM'])}\n"
         f"🔸 **GK:** {self.formatar_vaga(self.vagas['GK'])}"
     )
+
+  def encerrar(self):
+    self.cancelada = True
+    for item in self.children:
+      item.disabled = True
+    self.stop()
 
   def encontrar_posicao_do_usuario(self, user_nome: str) -> str | None:
     for pos, dados in self.vagas.items():
@@ -111,11 +131,17 @@ class ScrimView(discord.ui.View):
   async def processar_clique(
       self, interaction: discord.Interaction, posicao: str
   ):
+    if self.cancelada:
+      await interaction.response.send_message(
+          "❌ Esta scrim foi cancelada! Abra uma nova com `/scrim`.",
+          ephemeral=True,
+      )
+      return
+
     user_nome = interaction.user.display_name
     vaga_alvo = self.vagas[posicao]
     posicao_atual_user = self.encontrar_posicao_do_usuario(user_nome)
 
-    # Se clicou na própria posição, sai da vaga
     if vaga_alvo["nome"] == user_nome:
       self.vagas[posicao] = {"nome": None, "estilo": None}
       await interaction.response.edit_message(
@@ -123,7 +149,6 @@ class ScrimView(discord.ui.View):
       )
       return
 
-    # Se a posição está ocupada por outra pessoa, bloqueia sem tirar a vaga atual
     if vaga_alvo["nome"] is not None:
       await interaction.response.send_message(
           f"❌ A posição **{posicao}** já está ocupada por"
@@ -132,7 +157,6 @@ class ScrimView(discord.ui.View):
       )
       return
 
-    # Se a posição está livre, libera a anterior do usuário (se existir) e entra na nova
     if posicao_atual_user is not None:
       self.vagas[posicao_atual_user] = {"nome": None, "estilo": None}
 
@@ -190,6 +214,12 @@ class ScrimView(discord.ui.View):
   async def escolher_estilo_btn(
       self, interaction: discord.Interaction, button: discord.ui.Button
   ):
+    if self.cancelada:
+      await interaction.response.send_message(
+          "❌ Esta scrim foi cancelada!", ephemeral=True
+      )
+      return
+
     user_nome = interaction.user.display_name
     posicao = self.encontrar_posicao_do_usuario(user_nome)
 
@@ -220,6 +250,41 @@ async def ping(interaction: discord.Interaction):
 async def scrim(interaction: discord.Interaction):
   view = ScrimView()
   await interaction.response.send_message(view.gerar_mensagem(), view=view)
+  msg = await interaction.original_response()
+  scrim_ativa["view"] = view
+  scrim_ativa["mensagem"] = msg
+
+
+@bot.tree.command(
+    name="cancel_scrim",
+    description="Cancela a escalação de scrim ativa e desativa os botões",
+)
+async def cancel_scrim(interaction: discord.Interaction):
+  view = scrim_ativa.get("view")
+  msg = scrim_ativa.get("mensagem")
+
+  if not view or view.cancelada:
+    await interaction.response.send_message(
+        "⚠️ Não há nenhuma escalação de scrim ativa no momento.",
+        ephemeral=True,
+    )
+    return
+
+  view.encerrar()
+
+  if msg:
+    try:
+      await msg.edit(content=view.gerar_mensagem(), view=view)
+    except discord.HTTPException:
+      pass
+
+  scrim_ativa["view"] = None
+  scrim_ativa["mensagem"] = None
+
+  await interaction.response.send_message(
+      "🚫 **A scrim foi cancelada!** A escalação anterior foi desativada e"
+      " será necessário criar outra com `/scrim`."
+  )
 
 
 if __name__ == "__main__":
