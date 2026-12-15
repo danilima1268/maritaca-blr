@@ -116,6 +116,9 @@ class ScrimView(discord.ui.View):
       item.disabled = True
     self.stop()
 
+  def tem_alguem_escalado(self) -> bool:
+    return any(dados["nome"] is not None for dados in self.vagas.values())
+
   def encontrar_posicao_do_usuario(self, user_nome: str) -> str | None:
     for pos, dados in self.vagas.items():
       if dados["nome"] == user_nome:
@@ -276,72 +279,4 @@ async def add(
 
   if not view or view.cancelada or not msg:
     await interaction.response.send_message(
-        "❌ Não há nenhuma scrim aberta! Use `/scrim` para criar uma"
-        " escalação primeiro.",
-        ephemeral=True,
-    )
-    return
-
-  pos_escolhida = posicao.value
-  nome_jogador = jogador.display_name
-
-  # Remove o jogador de qualquer outra vaga que ele já estivesse ocupando
-  pos_anterior = view.encontrar_posicao_do_usuario(nome_jogador)
-  if pos_anterior is not None:
-    view.vagas[pos_anterior] = {"nome": None, "estilo": None}
-
-  # Coloca o jogador na posição escolhida (mesmo que já estivesse ocupada)
-  view.vagas[pos_escolhida] = {"nome": nome_jogador, "estilo": None}
-
-  try:
-    await msg.edit(content=view.gerar_mensagem(), view=view)
-    await interaction.response.send_message(
-        f"✅ **{nome_jogador}** foi colocado como **{pos_escolhida}** na"
-        " escalação!",
-        ephemeral=True,
-    )
-  except discord.HTTPException:
-    scrim_ativa["view"] = None
-    scrim_ativa["mensagem"] = None
-    await interaction.response.send_message(
-        "❌ A mensagem da scrim não existe mais. Abra uma nova com `/scrim`.",
-        ephemeral=True,
-    )
-
-
-@bot.tree.command(
-    name="cancel_scrim",
-    description="Cancela a escalação de scrim ativa",
-)
-async def cancel_scrim(interaction: discord.Interaction):
-  view = scrim_ativa.get("view")
-  msg = scrim_ativa.get("mensagem")
-
-  if not view or view.cancelada:
-    await interaction.response.send_message(
-        "⚠️ Não há nenhuma scrim ativa no momento.",
-        ephemeral=True,
-    )
-    return
-
-  view.encerrar()
-
-  if msg:
-    try:
-      await msg.delete()
-    except discord.HTTPException:
-      pass
-
-  scrim_ativa["view"] = None
-  scrim_ativa["mensagem"] = None
-
-  await interaction.response.send_message("🚫 **A scrim foi cancelada.**")
-
-
-if __name__ == "__main__":
-  keep_alive()
-  token = os.getenv("DISCORD_TOKEN")
-  if token:
-    bot.run(token)
-  else:
-    print("Erro: DISCORD_TOKEN não configurado.")
+        "❌ Não há nenhuma scrim
