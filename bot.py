@@ -97,10 +97,10 @@ class EstiloModal(discord.ui.Modal, title="Escolher Estilo — Blue Lock Rivals"
       return
 
     estilo = self.estilo_input.value.strip()
-    user_nome = interaction.user.display_name
+    user_mention = interaction.user.mention
 
     ocupante = self.scrim_view.vagas.get(self.posicao)
-    if not ocupante or ocupante["nome"] != user_nome:
+    if not ocupante or ocupante["nome"] != user_mention:
       await interaction.response.send_message(
           "❌ Você não ocupa mais essa posição para definir o estilo.",
           ephemeral=True,
@@ -109,7 +109,9 @@ class EstiloModal(discord.ui.Modal, title="Escolher Estilo — Blue Lock Rivals"
 
     ocupante["estilo"] = estilo
     await interaction.response.edit_message(
-        content=self.scrim_view.gerar_mensagem(), view=self.scrim_view
+        content=self.scrim_view.gerar_mensagem(),
+        view=self.scrim_view,
+        allowed_mentions=discord.AllowedMentions(users=True),
     )
 
 
@@ -152,9 +154,9 @@ class ScrimView(discord.ui.View):
   def tem_alguem_escalado(self) -> bool:
     return any(dados["nome"] is not None for dados in self.vagas.values())
 
-  def encontrar_posicao_do_usuario(self, user_nome: str) -> str | None:
+  def encontrar_posicao_do_usuario(self, user_mention: str) -> str | None:
     for pos, dados in self.vagas.items():
-      if dados["nome"] == user_nome:
+      if dados["nome"] == user_mention:
         return pos
     return None
 
@@ -175,20 +177,22 @@ class ScrimView(discord.ui.View):
       )
       return
 
-    user_nome = interaction.user.display_name
+    user_mention = interaction.user.mention
     vaga_alvo = self.vagas[posicao]
-    posicao_atual_user = self.encontrar_posicao_do_usuario(user_nome)
+    posicao_atual_user = self.encontrar_posicao_do_usuario(user_mention)
 
-    if vaga_alvo["nome"] == user_nome:
+    if vaga_alvo["nome"] == user_mention:
       self.vagas[posicao] = {"nome": None, "estilo": None}
       await interaction.response.edit_message(
-          content=self.gerar_mensagem(), view=self
+          content=self.gerar_mensagem(),
+          view=self,
+          allowed_mentions=discord.AllowedMentions(users=True),
       )
       return
 
     if vaga_alvo["nome"] is not None:
       await interaction.response.send_message(
-          f"❌ A posição **{posicao}** já está ocupada por **{vaga_alvo['nome']}**!",
+          f"❌ A posição **{posicao}** já está ocupada por {vaga_alvo['nome']}!",
           ephemeral=True,
       )
       return
@@ -196,9 +200,11 @@ class ScrimView(discord.ui.View):
     if posicao_atual_user is not None:
       self.vagas[posicao_atual_user] = {"nome": None, "estilo": None}
 
-    self.vagas[posicao] = {"nome": user_nome, "estilo": None}
+    self.vagas[posicao] = {"nome": user_mention, "estilo": None}
     await interaction.response.edit_message(
-        content=self.gerar_mensagem(), view=self
+        content=self.gerar_mensagem(),
+        view=self,
+        allowed_mentions=discord.AllowedMentions(users=True),
     )
 
   @discord.ui.button(
@@ -256,8 +262,8 @@ class ScrimView(discord.ui.View):
       )
       return
 
-    user_nome = interaction.user.display_name
-    posicao = self.encontrar_posicao_do_usuario(user_nome)
+    user_mention = interaction.user.mention
+    posicao = self.encontrar_posicao_do_usuario(user_mention)
 
     if not posicao:
       await interaction.response.send_message(
@@ -299,10 +305,10 @@ class TryoutEstado:
     )
     return f"{titulo}\n\n{linhas}"
 
-  def encontrar_vaga_do_usuario(self, user_nome: str):
+  def encontrar_vaga_do_usuario(self, user_mention: str):
     for t in ("A", "B"):
       for pos in self.POSICOES:
-        if self.times[t][pos]["nome"] == user_nome:
+        if self.times[t][pos]["nome"] == user_mention:
           return (t, pos)
     return None
 
@@ -315,7 +321,9 @@ class TryoutEstado:
       if msg_outro and view_outro:
         try:
           await msg_outro.edit(
-              content=self.gerar_texto_time("B"), view=view_outro
+              content=self.gerar_texto_time("B"),
+              view=view_outro,
+              allowed_mentions=discord.AllowedMentions(users=True),
           )
         except discord.HTTPException:
           pass
@@ -325,7 +333,9 @@ class TryoutEstado:
       if msg_outro and view_outro:
         try:
           await msg_outro.edit(
-              content=self.gerar_texto_time("A"), view=view_outro
+              content=self.gerar_texto_time("A"),
+              view=view_outro,
+              allowed_mentions=discord.AllowedMentions(users=True),
           )
         except discord.HTTPException:
           pass
@@ -353,10 +363,10 @@ class TryoutEstiloModal(discord.ui.Modal, title="Escolher Estilo — Tryout"):
       return
 
     estilo = self.estilo_input.value.strip()
-    user_nome = interaction.user.display_name
+    user_mention = interaction.user.mention
     vaga = self.estado.times[self.time_key].get(self.posicao)
 
-    if not vaga or vaga["nome"] != user_nome:
+    if not vaga or vaga["nome"] != user_mention:
       await interaction.response.send_message(
           "❌ Você não ocupa mais essa posição para definir o estilo.",
           ephemeral=True,
@@ -370,7 +380,9 @@ class TryoutEstiloModal(discord.ui.Modal, title="Escolher Estilo — Tryout"):
         else tryout_ativo.get("view_b")
     )
     await interaction.response.edit_message(
-        content=self.estado.gerar_texto_time(self.time_key), view=view_atual
+        content=self.estado.gerar_texto_time(self.time_key),
+        view=view_atual,
+        allowed_mentions=discord.AllowedMentions(users=True),
     )
 
 
@@ -403,20 +415,22 @@ class TryoutTimeView(discord.ui.View):
       )
       return
 
-    user_nome = interaction.user.display_name
+    user_mention = interaction.user.mention
     vaga_alvo = self.estado.times[self.time_key][posicao]
-    vaga_atual = self.estado.encontrar_vaga_do_usuario(user_nome)
+    vaga_atual = self.estado.encontrar_vaga_do_usuario(user_mention)
 
-    if vaga_alvo["nome"] == user_nome:
+    if vaga_alvo["nome"] == user_mention:
       self.estado.times[self.time_key][posicao] = {"nome": None, "estilo": None}
       await interaction.response.edit_message(
-          content=self.estado.gerar_texto_time(self.time_key), view=self
+          content=self.estado.gerar_texto_time(self.time_key),
+          view=self,
+          allowed_mentions=discord.AllowedMentions(users=True),
       )
       return
 
     if vaga_alvo["nome"] is not None:
       await interaction.response.send_message(
-          f"❌ A vaga **{posicao}** do **Time {self.time_key}** já está ocupada por **{vaga_alvo['nome']}**!",
+          f"❌ A vaga **{posicao}** do **Time {self.time_key}** já está ocupada por {vaga_alvo['nome']}!",
           ephemeral=True,
       )
       return
@@ -432,11 +446,13 @@ class TryoutTimeView(discord.ui.View):
         trocou_de_time = True
 
     self.estado.times[self.time_key][posicao] = {
-        "nome": user_nome,
+        "nome": user_mention,
         "estilo": None,
     }
     await interaction.response.edit_message(
-        content=self.estado.gerar_texto_time(self.time_key), view=self
+        content=self.estado.gerar_texto_time(self.time_key),
+        view=self,
+        allowed_mentions=discord.AllowedMentions(users=True),
     )
 
     if trocou_de_time:
@@ -484,8 +500,8 @@ class TryoutTimeView(discord.ui.View):
       )
       return
 
-    user_nome = interaction.user.display_name
-    vaga_atual = self.estado.encontrar_vaga_do_usuario(user_nome)
+    user_mention = interaction.user.mention
+    vaga_atual = self.estado.encontrar_vaga_do_usuario(user_mention)
 
     if not vaga_atual or vaga_atual[0] != self.time_key:
       await interaction.response.send_message(
@@ -535,7 +551,9 @@ class RankingModal(discord.ui.Modal, title="Selecionar Ranking"):
         self.ranking_input.value, interaction.guild
     )
     await interaction.response.edit_message(
-        content=self.teste_view.gerar_molde(), view=self.teste_view
+        content=self.teste_view.gerar_molde(),
+        view=self.teste_view,
+        allowed_mentions=discord.AllowedMentions(users=True, roles=True),
     )
 
 
@@ -555,7 +573,9 @@ class JogadorSelect(discord.ui.UserSelect):
       return
     view.jogador = self.values[0]
     await interaction.response.edit_message(
-        content=view.gerar_molde(), view=view
+        content=view.gerar_molde(),
+        view=view,
+        allowed_mentions=discord.AllowedMentions(users=True, roles=True),
     )
 
 
@@ -575,7 +595,9 @@ class AvaliadorSelect(discord.ui.UserSelect):
       return
     view.avaliador = self.values[0]
     await interaction.response.edit_message(
-        content=view.gerar_molde(), view=view
+        content=view.gerar_molde(),
+        view=view,
+        allowed_mentions=discord.AllowedMentions(users=True, roles=True),
     )
 
 
@@ -627,7 +649,9 @@ class TesteMoldeView(discord.ui.View):
       return
     self.resultado = "aprovado🥳"
     await interaction.response.edit_message(
-        content=self.gerar_molde(), view=self
+        content=self.gerar_molde(),
+        view=self,
+        allowed_mentions=discord.AllowedMentions(users=True, roles=True),
     )
 
   @discord.ui.button(
@@ -640,7 +664,9 @@ class TesteMoldeView(discord.ui.View):
       return
     self.resultado = "reprovado😔"
     await interaction.response.edit_message(
-        content=self.gerar_molde(), view=self
+        content=self.gerar_molde(),
+        view=self,
+        allowed_mentions=discord.AllowedMentions(users=True, roles=True),
     )
 
   @discord.ui.button(
@@ -669,7 +695,11 @@ async def ping(interaction: discord.Interaction):
 )
 async def scrim(interaction: discord.Interaction):
   view = ScrimView()
-  await interaction.response.send_message(view.gerar_mensagem(), view=view)
+  await interaction.response.send_message(
+      view.gerar_mensagem(),
+      view=view,
+      allowed_mentions=discord.AllowedMentions(users=True),
+  )
   msg = await interaction.original_response()
   scrim_ativa["view"] = view
   scrim_ativa["mensagem"] = msg
@@ -699,7 +729,7 @@ async def add(
 ):
   if jogador.id in blacklist_ids:
     await interaction.response.send_message(
-        f"⛔ **{jogador.display_name}** está na **Black List** e não pode ser escalado!",
+        f"⛔ {jogador.mention} está na **Black List** e não pode ser escalado!",
         ephemeral=True,
     )
     return
@@ -715,18 +745,22 @@ async def add(
     return
 
   pos_escolhida = posicao.value
-  nome_jogador = jogador.display_name
+  user_mention = jogador.mention
 
-  pos_anterior = view.encontrar_posicao_do_usuario(nome_jogador)
+  pos_anterior = view.encontrar_posicao_do_usuario(user_mention)
   if pos_anterior is not None:
     view.vagas[pos_anterior] = {"nome": None, "estilo": None}
 
-  view.vagas[pos_escolhida] = {"nome": nome_jogador, "estilo": None}
+  view.vagas[pos_escolhida] = {"nome": user_mention, "estilo": None}
 
   try:
-    await msg.edit(content=view.gerar_mensagem(), view=view)
+    await msg.edit(
+        content=view.gerar_mensagem(),
+        view=view,
+        allowed_mentions=discord.AllowedMentions(users=True),
+    )
     await interaction.response.send_message(
-        f"✅ **{nome_jogador}** foi colocado como **{pos_escolhida}** na escalação!",
+        f"✅ {jogador.mention} foi colocado como **{pos_escolhida}** na escalação!",
         ephemeral=True,
     )
   except discord.HTTPException:
@@ -797,22 +831,26 @@ async def remove(
       )
       return
   elif jogador:
-    nome_alvo = jogador.display_name
-    pos_alvo = view.encontrar_posicao_do_usuario(nome_alvo)
+    alvo_mention = jogador.mention
+    pos_alvo = view.encontrar_posicao_do_usuario(alvo_mention)
     if not pos_alvo:
       await interaction.response.send_message(
-          f"⚠️ **{nome_alvo}** não está na escalação atual.",
+          f"⚠️ {jogador.mention} não está na escalação atual.",
           ephemeral=True,
       )
       return
-    nome_removido = nome_alvo
+    nome_removido = alvo_mention
 
   view.vagas[pos_alvo] = {"nome": None, "estilo": None}
 
   try:
-    await msg.edit(content=view.gerar_mensagem(), view=view)
+    await msg.edit(
+        content=view.gerar_mensagem(),
+        view=view,
+        allowed_mentions=discord.AllowedMentions(users=True),
+    )
     await interaction.response.send_message(
-        f"✅ **{nome_removido}** foi removido da posição **{pos_alvo}**.",
+        f"✅ {nome_removido} foi removido da posição **{pos_alvo}**.",
         ephemeral=True,
     )
   except discord.HTTPException:
@@ -863,11 +901,16 @@ async def tryout(interaction: discord.Interaction):
   view_b = TryoutTimeView(estado, "B")
 
   await interaction.response.send_message(
-      estado.gerar_texto_time("A"), view=view_a
+      estado.gerar_texto_time("A"),
+      view=view_a,
+      allowed_mentions=discord.AllowedMentions(users=True),
   )
   msg_a = await interaction.original_response()
   msg_b = await interaction.followup.send(
-      estado.gerar_texto_time("B"), view=view_b, wait=True
+      estado.gerar_texto_time("B"),
+      view=view_b,
+      wait=True,
+      allowed_mentions=discord.AllowedMentions(users=True),
   )
 
   tryout_ativo["estado"] = estado
