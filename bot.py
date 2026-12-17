@@ -604,6 +604,212 @@ class TesteMoldeView(discord.ui.View):
         await interaction.response.send_modal(RankingModal(self))
 
 
+class ScrimDetalhesModal(discord.ui.Modal, title="Time, Adversário e Placar"):
+    time_input = discord.ui.TextInput(
+        label="Nome do seu time",
+        placeholder="Ex: Raven Team",
+        required=True,
+        max_length=50,
+    )
+    adversario_input = discord.ui.TextInput(
+        label="Nome do time adversário",
+        placeholder="Ex: Random fc",
+        required=True,
+        max_length=50,
+    )
+    placar_input = discord.ui.TextInput(
+        label="Placar",
+        placeholder="Ex: 6 - 1",
+        required=True,
+        max_length=30,
+    )
+
+    def __init__(self, resultado_view):
+        super().__init__()
+        self.resultado_view = resultado_view
+        if resultado_view.time_nome:
+            self.time_input.default = resultado_view.time_nome
+        if resultado_view.adversario_nome:
+            self.adversario_input.default = resultado_view.adversario_nome
+        if resultado_view.placar:
+            self.placar_input.default = resultado_view.placar
+
+    async def on_submit(self, interaction: discord.Interaction):
+        self.resultado_view.time_nome = self.time_input.value.strip()
+        self.resultado_view.adversario_nome = self.adversario_input.value.strip()
+        self.resultado_view.placar = self.placar_input.value.strip()
+        await interaction.response.edit_message(
+            content=self.resultado_view.gerar_mensagem(),
+            view=self.resultado_view,
+            allowed_mentions=discord.AllowedMentions(users=True),
+        )
+
+
+class MvpSelect(discord.ui.UserSelect):
+    def __init__(self):
+        super().__init__(
+            placeholder="Selecionar MVP...",
+            min_values=1,
+            max_values=1,
+            row=0,
+        )
+
+    async def callback(self, interaction: discord.Interaction):
+        view: ResultadoScrimView = self.view
+        if not await view.verificar_autor(interaction):
+            return
+        view.mvp = self.values[0]
+        await interaction.response.edit_message(
+            content=view.gerar_mensagem(),
+            view=view,
+            allowed_mentions=discord.AllowedMentions(users=True),
+        )
+
+
+class MvdSelect(discord.ui.UserSelect):
+    def __init__(self):
+        super().__init__(
+            placeholder="Selecionar MVD...",
+            min_values=1,
+            max_values=1,
+            row=1,
+        )
+
+    async def callback(self, interaction: discord.Interaction):
+        view: ResultadoScrimView = self.view
+        if not await view.verificar_autor(interaction):
+            return
+        view.mvd = self.values[0]
+        await interaction.response.edit_message(
+            content=view.gerar_mensagem(),
+            view=view,
+            allowed_mentions=discord.AllowedMentions(users=True),
+        )
+
+
+class HmSelect(discord.ui.UserSelect):
+    def __init__(self):
+        super().__init__(
+            placeholder="Selecionar HM...",
+            min_values=1,
+            max_values=1,
+            row=2,
+        )
+
+    async def callback(self, interaction: discord.Interaction):
+        view: ResultadoScrimView = self.view
+        if not await view.verificar_autor(interaction):
+            return
+        view.hm = self.values[0]
+        await interaction.response.edit_message(
+            content=view.gerar_mensagem(),
+            view=view,
+            allowed_mentions=discord.AllowedMentions(users=True),
+        )
+
+
+class ResultadoScrimView(discord.ui.View):
+    def __init__(self, autor_id: int):
+        super().__init__(timeout=900)
+        self.autor_id = autor_id
+        self.encerrado = False
+        self.time_nome: str | None = None
+        self.adversario_nome: str | None = None
+        self.placar: str | None = None
+        self.status_partida: str | None = None
+        self.mvp: discord.User | discord.Member | None = None
+        self.mvd: discord.User | discord.Member | None = None
+        self.hm: discord.User | discord.Member | None = None
+
+        self.add_item(MvpSelect())
+        self.add_item(MvdSelect())
+        self.add_item(HmSelect())
+
+    async def verificar_autor(self, interaction: discord.Interaction) -> bool:
+        if self.encerrado:
+            await interaction.response.send_message(
+                "❌ Este resultado já foi encerrado.",
+                ephemeral=True,
+            )
+            return False
+        if interaction.user.id != self.autor_id:
+            await interaction.response.send_message(
+                "⚠️ Apenas quem usou `/resultado_scrim` pode alterar ou encerrar este resultado.",
+                ephemeral=True,
+            )
+            return False
+        return True
+
+    def gerar_mensagem(self) -> str:
+        if self.time_nome and self.adversario_nome:
+            confronto = f"{self.time_nome} VS {self.adversario_nome}"
+        elif self.time_nome:
+            confronto = f"{self.time_nome} VS Pendente"
+        elif self.adversario_nome:
+            confronto = f"Pendente VS {self.adversario_nome}"
+        else:
+            confronto = "Time VS Adversário"
+
+        txt_placar = self.placar if self.placar else "Pendente"
+        txt_mvp = self.mvp.mention if self.mvp else "Pendente"
+        txt_mvd = self.mvd.mention if self.mvd else "Pendente"
+        txt_hm = self.hm.mention if self.hm else "Pendente"
+
+        linha_resultado = (
+            f"➤ *STATUS:* {self.status_partida}\n" if self.status_partida else ""
+        )
+
+        return (
+            "# RESULTADO SCRIM\n"
+            f"{confronto}\n\n"
+            f"{linha_resultado}"
+            f"➤ *PLACAR: {txt_placar}*\n\n"
+            f"➤ *MVP:* {txt_mvp}\n\n"
+            f"➤ *MVD:* {txt_mvd}\n\n"
+            f"➤ *HM:* {txt_hm}"
+        )
+
+    @discord.ui.button(label="Time / Placar", style=discord.ButtonStyle.primary, row=3)
+    async def detalhes_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self.verificar_autor(interaction):
+            return
+        await interaction.response.send_modal(ScrimDetalhesModal(self))
+
+    @discord.ui.button(label="Ganhou ✅", style=discord.ButtonStyle.success, row=3)
+    async def ganhou_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self.verificar_autor(interaction):
+            return
+        self.status_partida = "VITÓRIA ✅"
+        await interaction.response.edit_message(
+            content=self.gerar_mensagem(),
+            view=self,
+            allowed_mentions=discord.AllowedMentions(users=True),
+        )
+
+    @discord.ui.button(label="Não Ganhou ❌", style=discord.ButtonStyle.danger, row=3)
+    async def nao_ganhou_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self.verificar_autor(interaction):
+            return
+        self.status_partida = "DERROTA ❌"
+        await interaction.response.edit_message(
+            content=self.gerar_mensagem(),
+            view=self,
+            allowed_mentions=discord.AllowedMentions(users=True),
+        )
+
+    @discord.ui.button(label="Encerrar resultado", style=discord.ButtonStyle.secondary, row=4)
+    async def encerrar_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self.verificar_autor(interaction):
+            return
+        self.encerrado = True
+        self.stop()
+        await interaction.response.edit_message(
+            content=self.gerar_mensagem(),
+            view=None,
+            allowed_mentions=discord.AllowedMentions(users=True),
+        )
+
+
 @bot.tree.command(name="ping", description="Testa se o bot do Blue Lock Rivals está online")
 async def ping(interaction: discord.Interaction):
     await interaction.response.send_message("⚽ Pong! Bot do Blue Lock Rivals ativo.")
@@ -1019,6 +1225,19 @@ async def teste(interaction: discord.Interaction):
 
 
 @bot.tree.command(
+    name="resultado_scrim",
+    description="Abre o painel para anunciar o resultado de uma scrim (time, adversário, placar, MVP, MVD e HM)",
+)
+async def resultado_scrim(interaction: discord.Interaction):
+    view = ResultadoScrimView(interaction.user.id)
+    await interaction.response.send_message(
+        view.gerar_mensagem(),
+        view=view,
+        allowed_mentions=discord.AllowedMentions(users=True),
+    )
+
+
+@bot.tree.command(
     name="black_list",
     description="Adiciona um jogador à Black List (bloqueia entrada em scrim, tryout e /add)",
 )
@@ -1036,42 +1255,3 @@ async def black_list(
             f"⚠️ {jogador.mention} já está na **Black List**.",
             ephemeral=True,
         )
-        return
-
-    blacklist_ids.add(jogador.id)
-    salvar_blacklist(blacklist_ids)
-
-    texto_motivo = f"\n📝 **Motivo:** {motivo}" if motivo else ""
-    await interaction.response.send_message(
-        f"⛔ {jogador.mention} foi adicionado à **Black List** por {interaction.user.mention} e está bloqueado de todas as escalações (Scrim, Tryout e `/add`).{texto_motivo}"
-    )
-
-
-@bot.tree.command(
-    name="unblacklist",
-    description="Remove um jogador da Black List",
-)
-@app_commands.describe(jogador="Jogador que será liberado para jogar novamente")
-async def unblacklist(interaction: discord.Interaction, jogador: discord.Member):
-    if jogador.id not in blacklist_ids:
-        await interaction.response.send_message(
-            f"⚠️ {jogador.mention} não está na **Black List**.",
-            ephemeral=True,
-        )
-        return
-
-    blacklist_ids.remove(jogador.id)
-    salvar_blacklist(blacklist_ids)
-
-    await interaction.response.send_message(
-        f"✅ {jogador.mention} foi removido da **Black List** e já pode entrar nas escalações."
-    )
-
-
-if __name__ == "__main__":
-    keep_alive()
-    token = os.getenv("DISCORD_TOKEN")
-    if token:
-        bot.run(token)
-    else:
-        print("Erro: DISCORD_TOKEN não configurado.")
