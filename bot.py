@@ -601,20 +601,20 @@ class TesteMoldeView(discord.ui.View):
         await interaction.response.send_modal(RankingModal(self))
 
 
-class FormScrimModal(discord.ui.Modal, title="Detalhes da Scrim"):
-    time_input = discord.ui.TextInput(
-        label="Seu time",
+class DadosScrimModal(discord.ui.Modal, title="Time, Adversário e Placar"):
+    meu_time = discord.ui.TextInput(
+        label="Nome do seu time",
         placeholder="Ex: Raven Team",
         required=True,
         max_length=50,
     )
-    adv_input = discord.ui.TextInput(
-        label="Time adversário",
+    time_adversario = discord.ui.TextInput(
+        label="Nome do adversário",
         placeholder="Ex: Random FC",
         required=True,
         max_length=50,
     )
-    placar_input = discord.ui.TextInput(
+    placar_jogo = discord.ui.TextInput(
         label="Placar",
         placeholder="Ex: 6 - 1",
         required=True,
@@ -626,49 +626,49 @@ class FormScrimModal(discord.ui.Modal, title="Detalhes da Scrim"):
         self.view = view
 
     async def on_submit(self, interaction: discord.Interaction):
-        self.view.time = self.time_input.value.strip()
-        self.view.adversario = self.adv_input.value.strip()
-        self.view.placar = self.placar_input.value.strip()
+        self.view.time_nome = self.meu_time.value.strip()
+        self.view.adv_nome = self.time_adversario.value.strip()
+        self.view.placar_txt = self.placar_jogo.value.strip()
         await interaction.response.edit_message(
-            content=self.view.formatar_resultado(),
+            content=self.view.gerar_texto(),
             view=self.view,
             allowed_mentions=discord.AllowedMentions(users=True),
         )
 
 
-class ResultadoScrimPanel(discord.ui.View):
+class ResultadoScrimView(discord.ui.View):
     def __init__(self, autor_id: int):
         super().__init__(timeout=900)
         self.autor_id = autor_id
-        self.fechado = False
-        self.time: str | None = None
-        self.adversario: str | None = None
-        self.placar: str | None = None
-        self.ganhou_texto: str | None = None
+        self.finalizado = False
+        self.time_nome: str | None = None
+        self.adv_nome: str | None = None
+        self.placar_txt: str | None = None
+        self.resultado_txt: str | None = None
         self.mvp: discord.User | discord.Member | None = None
         self.mvd: discord.User | discord.Member | None = None
         self.hm: discord.User | discord.Member | None = None
 
-        sel_mvp = discord.ui.UserSelect(
+        mvp_select = discord.ui.UserSelect(
             placeholder="Selecionar MVP...", min_values=1, max_values=1, row=0
         )
-        sel_mvp.callback = self._cb_mvp
-        self.add_item(sel_mvp)
+        mvp_select.callback = self._set_mvp
+        self.add_item(mvp_select)
 
-        sel_mvd = discord.ui.UserSelect(
+        mvd_select = discord.ui.UserSelect(
             placeholder="Selecionar MVD...", min_values=1, max_values=1, row=1
         )
-        sel_mvd.callback = self._cb_mvd
-        self.add_item(sel_mvd)
+        mvd_select.callback = self._set_mvd
+        self.add_item(mvd_select)
 
-        sel_hm = discord.ui.UserSelect(
+        hm_select = discord.ui.UserSelect(
             placeholder="Selecionar HM...", min_values=1, max_values=1, row=2
         )
-        sel_hm.callback = self._cb_hm
-        self.add_item(sel_hm)
+        hm_select.callback = self._set_hm
+        self.add_item(hm_select)
 
-    async def _checar_permissao(self, interaction: discord.Interaction) -> bool:
-        if self.fechado:
+    async def _autorizado(self, interaction: discord.Interaction) -> bool:
+        if self.finalizado:
             await interaction.response.send_message(
                 "❌ Este resultado já foi encerrado.", ephemeral=True
             )
@@ -681,49 +681,49 @@ class ResultadoScrimPanel(discord.ui.View):
             return False
         return True
 
-    async def _pegar_user(self, interaction: discord.Interaction, raw_id: str):
-        uid = int(raw_id)
+    async def _obter_usuario(self, interaction: discord.Interaction, user_id_str: str):
+        uid = int(user_id_str)
         if interaction.guild:
             membro = interaction.guild.get_member(uid)
             if membro:
                 return membro
         return await bot.fetch_user(uid)
 
-    async def _cb_mvp(self, interaction: discord.Interaction):
-        if not await self._checar_permissao(interaction):
+    async def _set_mvp(self, interaction: discord.Interaction):
+        if not await self._autorizado(interaction):
             return
-        self.mvp = await self._pegar_user(interaction, interaction.data["values"][0])
+        self.mvp = await self._obter_usuario(interaction, interaction.data["values"][0])
         await interaction.response.edit_message(
-            content=self.formatar_resultado(),
+            content=self.gerar_texto(),
             view=self,
             allowed_mentions=discord.AllowedMentions(users=True),
         )
 
-    async def _cb_mvd(self, interaction: discord.Interaction):
-        if not await self._checar_permissao(interaction):
+    async def _set_mvd(self, interaction: discord.Interaction):
+        if not await self._autorizado(interaction):
             return
-        self.mvd = await self._pegar_user(interaction, interaction.data["values"][0])
+        self.mvd = await self._obter_usuario(interaction, interaction.data["values"][0])
         await interaction.response.edit_message(
-            content=self.formatar_resultado(),
+            content=self.gerar_texto(),
             view=self,
             allowed_mentions=discord.AllowedMentions(users=True),
         )
 
-    async def _cb_hm(self, interaction: discord.Interaction):
-        if not await self._checar_permissao(interaction):
+    async def _set_hm(self, interaction: discord.Interaction):
+        if not await self._autorizado(interaction):
             return
-        self.hm = await self._pegar_user(interaction, interaction.data["values"][0])
+        self.hm = await self._obter_usuario(interaction, interaction.data["values"][0])
         await interaction.response.edit_message(
-            content=self.formatar_resultado(),
+            content=self.gerar_texto(),
             view=self,
             allowed_mentions=discord.AllowedMentions(users=True),
         )
 
-    def formatar_resultado(self) -> str:
-        t = self.time or "Time"
-        a = self.adversario or "Adversário"
-        res = self.ganhou_texto or "Pendente"
-        placar = self.placar or "Pendente"
+    def gerar_texto(self) -> str:
+        t = self.time_nome or "Time"
+        a = self.adv_nome or "Adversário"
+        res = self.resultado_txt or "Pendente"
+        placar = self.placar_txt or "Pendente"
         mvp = self.mvp.mention if self.mvp else "Pendente"
         mvd = self.mvd.mention if self.mvd else "Pendente"
         hm = self.hm.mention if self.hm else "Pendente"
@@ -739,11 +739,93 @@ class ResultadoScrimPanel(discord.ui.View):
         )
 
     @discord.ui.button(label="Time / Adversário / Placar", style=discord.ButtonStyle.primary, row=3)
-    async def modal_scrim_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if not await self._checar_permissao(interaction):
+    async def dados_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._autorizado(interaction):
             return
-        await interaction.response.send_modal(FormScrimModal(self))
+        await interaction.response.send_modal(DadosScrimModal(self))
 
     @discord.ui.button(label="ganhamos🥳", style=discord.ButtonStyle.success, row=3)
-    async def ganhamos_scrim_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
-        if not
+    async def ganhamos_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._autorizado(interaction):
+            return
+        self.resultado_txt = "ganhamos🥳"
+        await interaction.response.edit_message(
+            content=self.gerar_texto(),
+            view=self,
+            allowed_mentions=discord.AllowedMentions(users=True),
+        )
+
+    @discord.ui.button(label="perdemos😔", style=discord.ButtonStyle.danger, row=3)
+    async def perdemos_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._autorizado(interaction):
+            return
+        self.resultado_txt = "perdemos😔"
+        await interaction.response.edit_message(
+            content=self.gerar_texto(),
+            view=self,
+            allowed_mentions=discord.AllowedMentions(users=True),
+        )
+
+    @discord.ui.button(label="Encerrar resultado", style=discord.ButtonStyle.secondary, row=4)
+    async def encerrar_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._autorizado(interaction):
+            return
+        self.finalizado = True
+        self.stop()
+        await interaction.response.edit_message(
+            content=self.gerar_texto(),
+            view=None,
+            allowed_mentions=discord.AllowedMentions(users=True),
+        )
+
+
+@bot.tree.command(name="ping", description="Testa se o bot do Blue Lock Rivals está online")
+async def ping(interaction: discord.Interaction):
+    await interaction.response.send_message("⚽ Pong! Bot do Blue Lock Rivals ativo.")
+
+
+@bot.tree.command(name="scrim", description="Abre a escalação de scrim do time no Blue Lock Rivals")
+async def scrim(interaction: discord.Interaction):
+    view = ScrimView()
+    await interaction.response.send_message(
+        view.gerar_mensagem(),
+        view=view,
+        allowed_mentions=discord.AllowedMentions(users=True),
+    )
+    msg = await interaction.original_response()
+    scrim_ativa["view"] = view
+    scrim_ativa["mensagem"] = msg
+
+
+@bot.tree.command(name="add", description="Adiciona ou substitui um jogador em uma posição da scrim ativa")
+@app_commands.describe(
+    jogador="Membro do servidor que será escalado",
+    posicao="Posição na escalação (CF, RW, LW, CM ou GK)",
+)
+@app_commands.choices(
+    posicao=[
+        app_commands.Choice(name="CF", value="CF"),
+        app_commands.Choice(name="RW", value="RW"),
+        app_commands.Choice(name="LW", value="LW"),
+        app_commands.Choice(name="CM", value="CM"),
+        app_commands.Choice(name="GK", value="GK"),
+    ]
+)
+async def add(
+    interaction: discord.Interaction,
+    jogador: discord.Member,
+    posicao: app_commands.Choice[str],
+):
+    if jogador.id in blacklist_ids:
+        await interaction.response.send_message(
+            f"⛔ {jogador.mention} está na **Black List** e não pode ser escalado!",
+            ephemeral=True,
+        )
+        return
+
+    view = scrim_ativa.get("view")
+    msg = scrim_ativa.get("mensagem")
+
+    if not view or view.cancelada or not msg:
+        await interaction.response.send_message(
+            "❌ Não há nenhuma scrim aberta! Use `/scrim` para criar uma escalação primeiro.",
