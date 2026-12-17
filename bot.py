@@ -529,4 +529,221 @@ class AvaliadorSelect(discord.ui.UserSelect):
             return
         view.avaliador = self.values[0]
         await interaction.response.edit_message(
-            content=view.gerar_
+            content=view.gerar_molde(),
+            view=view,
+            allowed_mentions=discord.AllowedMentions(users=True, roles=True),
+        )
+
+
+class TesteMoldeView(discord.ui.View):
+    def __init__(self, autor_id: int):
+        super().__init__(timeout=900)
+        self.autor_id = autor_id
+        self.jogador: discord.User | discord.Member | None = None
+        self.avaliador: discord.User | discord.Member | None = None
+        self.resultado: str | None = None
+        self.ranking: str | None = None
+
+        self.add_item(JogadorSelect())
+        self.add_item(AvaliadorSelect())
+
+    async def verificar_autor(self, interaction: discord.Interaction) -> bool:
+        if interaction.user.id != self.autor_id:
+            await interaction.response.send_message(
+                "⚠️ Apenas quem usou `/teste` pode preencher ou alterar este molde.",
+                ephemeral=True,
+            )
+            return False
+        return True
+
+    def gerar_molde(self) -> str:
+        txt_jogador = self.jogador.mention if self.jogador else "Pendente"
+        txt_avaliador = self.avaliador.mention if self.avaliador else "Pendente"
+        txt_resultado = self.resultado if self.resultado else "Pendente"
+        txt_ranking = self.ranking if self.ranking else "Pendente"
+
+        return (
+            "----------------------------------------------------\n"
+            "***RESULTADO DE TESTE***\n"
+            "----------------------------------------------------\n"
+            f"➜ 👤 JOGADOR: {txt_jogador}\n"
+            f"➜ 🎯 AVALIADOR: {txt_avaliador}\n\n"
+            f"➤ 🃏 RESULTADO: {txt_resultado}\n"
+            f"➤ ⭐ RANKING: {txt_ranking}"
+        )
+
+    @discord.ui.button(label="aprovado🥳", style=discord.ButtonStyle.success, row=2)
+    async def aprovado_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self.verificar_autor(interaction):
+            return
+        self.resultado = "aprovado🥳"
+        await interaction.response.edit_message(
+            content=self.gerar_molde(),
+            view=self,
+            allowed_mentions=discord.AllowedMentions(users=True, roles=True),
+        )
+
+    @discord.ui.button(label="reprovado😔", style=discord.ButtonStyle.danger, row=2)
+    async def reprovado_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self.verificar_autor(interaction):
+            return
+        self.resultado = "reprovado😔"
+        await interaction.response.edit_message(
+            content=self.gerar_molde(),
+            view=self,
+            allowed_mentions=discord.AllowedMentions(users=True, roles=True),
+        )
+
+    @discord.ui.button(label="Selecionar ranking", style=discord.ButtonStyle.primary, row=2)
+    async def ranking_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self.verificar_autor(interaction):
+            return
+        await interaction.response.send_modal(RankingModal(self))
+
+
+class FormScrimModal(discord.ui.Modal, title="Detalhes da Scrim"):
+    time_input = discord.ui.TextInput(
+        label="Seu time",
+        placeholder="Ex: Raven Team",
+        required=True,
+        max_length=50,
+    )
+    adv_input = discord.ui.TextInput(
+        label="Time adversário",
+        placeholder="Ex: Random FC",
+        required=True,
+        max_length=50,
+    )
+    placar_input = discord.ui.TextInput(
+        label="Placar",
+        placeholder="Ex: 6 - 1",
+        required=True,
+        max_length=30,
+    )
+
+    def __init__(self, view):
+        super().__init__()
+        self.view = view
+
+    async def on_submit(self, interaction: discord.Interaction):
+        self.view.time = self.time_input.value.strip()
+        self.view.adversario = self.adv_input.value.strip()
+        self.view.placar = self.placar_input.value.strip()
+        await interaction.response.edit_message(
+            content=self.view.formatar_resultado(),
+            view=self.view,
+            allowed_mentions=discord.AllowedMentions(users=True),
+        )
+
+
+class ResultadoScrimPanel(discord.ui.View):
+    def __init__(self, autor_id: int):
+        super().__init__(timeout=900)
+        self.autor_id = autor_id
+        self.fechado = False
+        self.time: str | None = None
+        self.adversario: str | None = None
+        self.placar: str | None = None
+        self.ganhou_texto: str | None = None
+        self.mvp: discord.User | discord.Member | None = None
+        self.mvd: discord.User | discord.Member | None = None
+        self.hm: discord.User | discord.Member | None = None
+
+        sel_mvp = discord.ui.UserSelect(
+            placeholder="Selecionar MVP...", min_values=1, max_values=1, row=0
+        )
+        sel_mvp.callback = self._cb_mvp
+        self.add_item(sel_mvp)
+
+        sel_mvd = discord.ui.UserSelect(
+            placeholder="Selecionar MVD...", min_values=1, max_values=1, row=1
+        )
+        sel_mvd.callback = self._cb_mvd
+        self.add_item(sel_mvd)
+
+        sel_hm = discord.ui.UserSelect(
+            placeholder="Selecionar HM...", min_values=1, max_values=1, row=2
+        )
+        sel_hm.callback = self._cb_hm
+        self.add_item(sel_hm)
+
+    async def _checar_permissao(self, interaction: discord.Interaction) -> bool:
+        if self.fechado:
+            await interaction.response.send_message(
+                "❌ Este resultado já foi encerrado.", ephemeral=True
+            )
+            return False
+        if interaction.user.id != self.autor_id:
+            await interaction.response.send_message(
+                "⚠️ Apenas quem usou `/resultado_scrim` pode alterar ou encerrar.",
+                ephemeral=True,
+            )
+            return False
+        return True
+
+    async def _pegar_user(self, interaction: discord.Interaction, raw_id: str):
+        uid = int(raw_id)
+        if interaction.guild:
+            membro = interaction.guild.get_member(uid)
+            if membro:
+                return membro
+        return await bot.fetch_user(uid)
+
+    async def _cb_mvp(self, interaction: discord.Interaction):
+        if not await self._checar_permissao(interaction):
+            return
+        self.mvp = await self._pegar_user(interaction, interaction.data["values"][0])
+        await interaction.response.edit_message(
+            content=self.formatar_resultado(),
+            view=self,
+            allowed_mentions=discord.AllowedMentions(users=True),
+        )
+
+    async def _cb_mvd(self, interaction: discord.Interaction):
+        if not await self._checar_permissao(interaction):
+            return
+        self.mvd = await self._pegar_user(interaction, interaction.data["values"][0])
+        await interaction.response.edit_message(
+            content=self.formatar_resultado(),
+            view=self,
+            allowed_mentions=discord.AllowedMentions(users=True),
+        )
+
+    async def _cb_hm(self, interaction: discord.Interaction):
+        if not await self._checar_permissao(interaction):
+            return
+        self.hm = await self._pegar_user(interaction, interaction.data["values"][0])
+        await interaction.response.edit_message(
+            content=self.formatar_resultado(),
+            view=self,
+            allowed_mentions=discord.AllowedMentions(users=True),
+        )
+
+    def formatar_resultado(self) -> str:
+        t = self.time or "Time"
+        a = self.adversario or "Adversário"
+        res = self.ganhou_texto or "Pendente"
+        placar = self.placar or "Pendente"
+        mvp = self.mvp.mention if self.mvp else "Pendente"
+        mvd = self.mvd.mention if self.mvd else "Pendente"
+        hm = self.hm.mention if self.hm else "Pendente"
+
+        return (
+            "# RESULTADO SCRIM\n"
+            f"-# {t} VS {a}\n\n"
+            f"➤ *RESULTADO:* {res}\n\n"
+            f"➤ *PLACAR: {placar}*\n\n"
+            f"➤ *MVP:* {mvp}\n\n"
+            f"➤ *MVD:* {mvd}\n\n"
+            f"➤ *HM:* {hm}"
+        )
+
+    @discord.ui.button(label="Time / Adversário / Placar", style=discord.ButtonStyle.primary, row=3)
+    async def modal_scrim_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not await self._checar_permissao(interaction):
+            return
+        await interaction.response.send_modal(FormScrimModal(self))
+
+    @discord.ui.button(label="ganhamos🥳", style=discord.ButtonStyle.success, row=3)
+    async def ganhamos_scrim_btn(self, interaction: discord.Interaction, button: discord.ui.Button):
+        if not
