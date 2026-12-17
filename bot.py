@@ -529,42 +529,4 @@ class AvaliadorSelect(discord.ui.UserSelect):
             return
         view.avaliador = self.values[0]
         await interaction.response.edit_message(
-            content=view.gerar_molde(),
-            view=view,
-            allowed_mentions=discord.AllowedMentions(users=True, roles=True),
-        )
-
-
-class TesteMoldeView(discord.ui.View):
-    def __init__(self, autor_id: int):
-        super().__init__(timeout=900)
-        self.autor_id = autor_id
-        self.jogador: discord.User | discord.Member | None = None
-        self.avaliador: discord.User | discord.Member | None = None
-        self.resultado: str | None = None
-        self.ranking: str | None = None
-
-        self.add_item(JogadorSelect())
-        self.add_item(AvaliadorSelect())
-
-    async def verificar_autor(self, interaction: discord.Interaction) -> bool:
-        if interaction.user.id != self.autor_id:
-            await interaction.response.send_message(
-                "⚠️ Apenas quem usou `/teste` pode preencher ou alterar este molde.",
-                ephemeral=True,
-            )
-            return False
-        return True
-
-    def gerar_molde(self) -> str:
-        txt_jogador = self.jogador.mention if self.jogador else "Pendente"
-        txt_avaliador = self.avaliador.mention if self.avaliador else "Pendente"
-        txt_resultado = self.resultado if self.resultado else "Pendente"
-        txt_ranking = self.ranking if self.ranking else "Pendente"
-
-        return (
-            "----------------------------------------------------\n"
-            "***RESULTADO DE TESTE***\n"
-            "----------------------------------------------------\n"
-            f"➜ 👤 JOGADOR: {txt_jogador}\n"
-            f"
+            content=view.gerar_
